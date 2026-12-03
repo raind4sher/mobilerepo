@@ -126,6 +126,7 @@ struct AboutView: View {
                                 SupporterItem(
                                     title: "he found the secret because he didnt have need to ask me wowowo: catbury/@catbury",
                                     subtitle: "\"this dude is tuff, everybody friend him on discord\""
+                                )
                             }
 
                             Text("to anyone who wants credits text me :P")
