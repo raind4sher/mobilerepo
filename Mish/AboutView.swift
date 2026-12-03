@@ -23,8 +23,8 @@ struct SupporterItem: View {
 
 struct AboutView: View {
     // Hardcoded version and build number as requested
-    private let version = "0.2.8alpha"
-    private let buildNumber = "145"
+    private let version = "0.3"
+    private let buildNumber = "160"
 
     @State private var taps = 0
     @State private var secret = false
@@ -124,6 +124,9 @@ struct AboutView: View {
                                     title: "AMAZING MUSIC BALL KNOWER: parkerscores/@fish_monger_2021",
                                     subtitle: "\"HE'S SO JOLLY(I LOVE YOU PARKER) THANK YOUUUUU\""
                                 )
+                                SupporterItem(
+                                    title: "he found the secret because he didnt have need to ask me wowowo: catbury/@catbury"
+                                    subtitle: "\"this dude is tuff, everybody friend him on discord\""
                             }
 
                             Text("to anyone who wants credits text me :P")
