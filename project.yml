@@ -24,7 +24,7 @@ targets:
       - path: Mish/Assets.xcassets
       - path: Mish/Backgrounds
     dependencies:
-      - framework: Frameworks/discord_social_sdk/lib/release/discord_partner_sdk.xcframework
+      - framework: Mish/Frameworks/discord_social_sdk/lib/release/discord_partner_sdk.xcframework
         embed: true
     settings:
       base:
