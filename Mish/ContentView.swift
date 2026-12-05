@@ -256,6 +256,9 @@ struct ContentView: View {
     
 
 @State private var showBackgroundSettings = false
+@State private var discordStarted = false
+@State private var discordReady = false
+private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     private var isDoItTrack: Bool {
         guard specialArtistModesEnabled,
