@@ -509,11 +509,14 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 discordReady = ready
                 if ready { updateDiscordPresence() }
             }
+
+            resyncIfSeeked()
         }
         .onChange(of: player.currentTrack?.url) { _, _ in updateDiscordPresence() }
         .onChange(of: player.isPlaying) { _, _ in updateDiscordPresence() }
+        .onChange(of: player.duration) { _, _ in updateDiscordPresence() }
     }
-
+    
     // MARK: Discord Rich Presence
     private func startDiscord() {
         guard !discordStarted else { return }
