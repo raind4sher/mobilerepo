@@ -19,6 +19,8 @@ targets:
     platform: iOS
     sources:
       - path: Mish
+        excludes:                      # CHANGED: stop copying the SDK into the app root
+          - "Frameworks/**"
     resources:
       - path: Mish/Fonts
       - path: Mish/Assets.xcassets
@@ -26,12 +28,14 @@ targets:
     dependencies:
       - framework: Mish/Frameworks/discord_social_sdk/lib/release/discord_partner_sdk.xcframework
         embed: true
+        codeSign: true                 # CHANGED
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.mish.player
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: Mish/Mish-Bridging-Header.h
-        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        CLANG_CXX_LANGUAGE_STANDARD: c++20     # CHANGED (was c++17)
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Mish/Frameworks/discord_social_sdk/include   # CHANGED
     info:
       path: Mish/Info.plist
       properties:
