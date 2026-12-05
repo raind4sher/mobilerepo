@@ -491,12 +491,24 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 lyricsModel.clear()
                 return
             }
-        
+
             await lyricsModel.load(
                 artist: track.artist,
                 title: track.title
             )
         }
+        .onReceive(discordTick) { _ in
+            guard discordStarted else { return }
+            DiscordBridge.tick()
+
+            let ready = DiscordBridge.isReady()
+            if ready != discordReady {
+                discordReady = ready
+                if ready { updateDiscordPresence() }
+            }
+        }
+        .onChange(of: player.currentTrack?.url) { _, _ in updateDiscordPresence() }
+        .onChange(of: player.isPlaying) { _, _ in updateDiscordPresence() }
     }
 
     // MARK: Discord Rich Presence
@@ -543,6 +555,13 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 } label: {
                     Label("Appearance", systemImage: "paintpalette")
                 }
+                Button {
+                    startDiscord()
+                } label: {
+                    Label(discordStarted ? "Discord connected" : "Connect Discord",
+                          systemImage: "link")
+                }
+                .disabled(discordStarted)
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 20, weight: .medium))
