@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
            startMs:(uint64_t)startMs
              endMs:(uint64_t)endMs;
 + (void)clear;      // stop showing activity
++ (BOOL)isReady;
 @end
 
 NS_ASSUME_NONNULL_END
