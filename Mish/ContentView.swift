@@ -515,6 +515,9 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
         .onChange(of: player.currentTrack?.url) { _, _ in updateDiscordPresence() }
         .onChange(of: player.isPlaying) { _, _ in updateDiscordPresence() }
         .onChange(of: player.duration) { _, _ in updateDiscordPresence() }
+        .onAppear {
+            if DiscordBridge.hasSavedLogin() { startDiscord() }
+        }
     }
     
     // MARK: Discord Rich Presence
@@ -540,7 +543,8 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             if Task.isCancelled { return }
     
             let art = await DiscordArtworkCache.shared.url(
-                artist: track.artist, album: track.album, title: track.title)
+                artist: track.artist, album: track.album, 
+                title: track.title, artwork: track.artwork)
             if Task.isCancelled { return }
     
             await MainActor.run {
@@ -588,12 +592,17 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                     Label("Appearance", systemImage: "paintpalette")
                 }
                 Button {
-                    startDiscord()
+                    if discordStarted {
+                        DiscordBridge.signOut()
+                        discordStarted = false
+                        discordReady = false
+                    } else {
+                        startDiscord()
+                    }
                 } label: {
-                    Label(discordStarted ? "Discord connected" : "Connect Discord",
+                    Label(discordStarted ? "Disconnect Discord" : "Connect Discord",
                           systemImage: "link")
                 }
-                .disabled(discordStarted)
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 20, weight: .medium))
