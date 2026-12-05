@@ -259,6 +259,9 @@ struct ContentView: View {
 @State private var discordStarted = false
 @State private var discordReady = false
 private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+@State private var lastSentAt = Date.distantPast
+@State private var lastSentStartMs: UInt64 = 0
+@State private var presenceTask: Task<Void, Never>?
 
     private var isDoItTrack: Bool {
         guard specialArtistModesEnabled,
@@ -520,23 +523,49 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
     
     private func updateDiscordPresence() {
         guard discordStarted, discordReady else { return }
+        presenceTask?.cancel()
     
         guard let track = player.currentTrack, player.isPlaying else {
             DiscordBridge.clear()
+            lastSentStartMs = 0
             return
         }
     
-        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
-        let elapsedMs = UInt64(max(0, player.currentTime) * 1000)
-        let startMs = nowMs - elapsedMs
-        let endMs = startMs + UInt64(max(0, player.duration) * 1000)
+        presenceTask = Task {
+            // let duration/currentTime settle, and swallow bursts of updates
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
     
-        DiscordBridge.nowPlaying(track.title,
-                                 artist: track.artist,
-                                 startMs: startMs,
-                                 endMs: endMs)
+            let art = await DiscordArtworkCache.shared.url(
+                artist: track.artist, album: track.album, title: track.title)
+            if Task.isCancelled { return }
+    
+            await MainActor.run {
+                guard player.isPlaying, player.duration > 0 else { return }
+                let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+                let startMs = nowMs - UInt64(max(0, player.currentTime) * 1000)
+                let endMs = startMs + UInt64(player.duration * 1000)
+    
+                DiscordBridge.nowPlaying(track.title,
+                                         artist: track.artist,
+                                         album: track.album,
+                                         artworkURL: art,
+                                         startMs: startMs,
+                                         endMs: endMs)
+                lastSentStartMs = startMs
+                lastSentAt = Date()
+            }
+        }
     }
-
+    
+    // call every tick: if you scrubbed the seek bar, re-sync the timer
+    private func resyncIfSeeked() {
+        guard discordReady, player.isPlaying, lastSentStartMs > 0,
+              Date().timeIntervalSince(lastSentAt) > 5 else { return }
+        let nowMs = Double(UInt64(Date().timeIntervalSince1970 * 1000))
+        let expected = (nowMs - Double(lastSentStartMs)) / 1000
+        if abs(expected - player.currentTime) > 2 { updateDiscordPresence() }
+    }
     // MARK: Top bar
     private var topBar: some View {
         HStack {
