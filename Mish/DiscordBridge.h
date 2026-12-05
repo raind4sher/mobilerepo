@@ -1,0 +1,15 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface DiscordBridge : NSObject
++ (void)start;      // log in + connect to Discord
++ (void)tick;       // pump SDK callbacks (call ~10x/sec)
++ (void)nowPlaying:(NSString *)title
+            artist:(NSString *)artist
+           startMs:(uint64_t)startMs
+             endMs:(uint64_t)endMs;
++ (void)clear;      // stop showing activity
+@end
+
+NS_ASSUME_NONNULL_END
