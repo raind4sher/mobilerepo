@@ -1,4 +1,5 @@
 #import "DiscordBridge.h"
+#define DISCORDPP_IMPLEMENTATION 
 #include "discordpp.h"
 #include <memory>
 #include <string>
