@@ -27,6 +27,10 @@ targets:
       path: Mish/Info.plist
       properties:
         CFBundleDisplayName: mish
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.mish.player
+            CFBundleURLSchemes:
+              - discord-1526800456377040896
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations:
