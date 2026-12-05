@@ -499,6 +499,32 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
         }
     }
 
+    // MARK: Discord Rich Presence
+    private func startDiscord() {
+        guard !discordStarted else { return }
+        discordStarted = true
+        DiscordBridge.start()
+    }
+    
+    private func updateDiscordPresence() {
+        guard discordStarted, discordReady else { return }
+    
+        guard let track = player.currentTrack, player.isPlaying else {
+            DiscordBridge.clear()
+            return
+        }
+    
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let elapsedMs = UInt64(max(0, player.currentTime) * 1000)
+        let startMs = nowMs - elapsedMs
+        let endMs = startMs + UInt64(max(0, player.duration) * 1000)
+    
+        DiscordBridge.nowPlaying(track.title,
+                                 artist: track.artist,
+                                 startMs: startMs,
+                                 endMs: endMs)
+    }
+
     // MARK: Top bar
     private var topBar: some View {
         HStack {
