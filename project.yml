@@ -23,6 +23,15 @@ targets:
       - path: Mish/Fonts
       - path: Mish/Assets.xcassets
       - path: Mish/Backgrounds
+    dependencies:
+      - framework: Frameworks/discord_partner_sdk.xcframework
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mish.player
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: Mish/Mish-Bridging-Header.h
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
     info:
       path: Mish/Info.plist
       properties:
@@ -43,7 +52,3 @@ targets:
           - delagothicone-regular.ttf
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.mish.player
-        TARGETED_DEVICE_FAMILY: "1"
