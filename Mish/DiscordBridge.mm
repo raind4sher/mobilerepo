@@ -58,6 +58,8 @@ static bool gConnected = false;
     discordpp::RunCallbacks();
 }
 
++ (BOOL)isReady { return gConnected; }
+
 + (void)nowPlaying:(NSString *)title artist:(NSString *)artist
             startMs:(uint64_t)startMs endMs:(uint64_t)endMs {
     if (!gClient || !gConnected) return;
