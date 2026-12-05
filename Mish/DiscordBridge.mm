@@ -1,5 +1,5 @@
 #import "DiscordBridge.h"
-#define DISCORDPP_IMPLEMENTATION 
+#define DISCORDPP_IMPLEMENTATION
 #include "discordpp.h"
 #include <memory>
 #include <string>
@@ -61,8 +61,12 @@ static bool gConnected = false;
 
 + (BOOL)isReady { return gConnected; }
 
-+ (void)nowPlaying:(NSString *)title artist:(NSString *)artist
-            startMs:(uint64_t)startMs endMs:(uint64_t)endMs {
++ (void)nowPlaying:(NSString *)title
+            artist:(NSString *)artist
+             album:(NSString *)album
+        artworkURL:(NSString *)artworkURL
+           startMs:(uint64_t)startMs
+             endMs:(uint64_t)endMs {
     if (!gClient || !gConnected) return;
 
     discordpp::Activity activity;
@@ -74,6 +78,15 @@ static bool gConnected = false;
     ts.SetStart(startMs);
     ts.SetEnd(endMs);
     activity.SetTimestamps(ts);
+
+    discordpp::ActivityAssets assets;
+    if (artworkURL.length > 0) {
+        assets.SetLargeImage(std::string(artworkURL.UTF8String));
+    }
+    if (album.length > 0 && ![album isEqualToString:@"Unknown Album"]) {
+        assets.SetLargeText(std::string(album.UTF8String));
+    }
+    activity.SetAssets(assets);
 
     gClient->UpdateRichPresence(activity, [](discordpp::ClientResult result) {
         if (!result.Successful()) NSLog(@"[Discord] presence failed: %s", result.Error().c_str());
