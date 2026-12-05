@@ -136,10 +136,10 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
         });
 
     // token is about to expire while we're connected: swap in a fresh one
-    gClient->SetTokenExpirationCallback([](discordpp::AuthorizationTokenType) {
-        NSDictionary *saved = LoadTokens();
-        RefreshOrReauthorize(saved[@"refresh"], false);
-    });
+    gClient->SetTokenExpirationCallback([]() {
+		    NSDictionary *saved = LoadTokens();
+		    RefreshOrReauthorize(saved[@"refresh"], false);
+		});
 
     NSDictionary *saved = LoadTokens();
     NSString *access = saved[@"access"];
