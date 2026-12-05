@@ -5,7 +5,7 @@ actor DiscordArtworkCache {
     static let shared = DiscordArtworkCache()
 
     // true = temporary litterbox links, false = permanent catbox.moe links
-    private let useLitterbox = true
+    private let useLitterbox = false
     private let litterboxTime = "72h"
     private let linkLifetime: TimeInterval = 70 * 3600
 
