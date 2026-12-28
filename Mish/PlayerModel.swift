@@ -91,6 +91,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var accessed = Set<URL>()
     private var metadataTask: Task<Void, Never>?
 
+    // Scrobble tracking for the current play
+    private var listenedTime: TimeInterval = 0
+    private var lastListenTick: Date?
+    private var playStartedAt = Date()
+    private var didScrobble = false
+
     private let bookmarksKey = "mish.bookmarks"
     private let removedLibraryKey = "mish.removedLibraryURLs"
 
@@ -158,6 +164,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                                object: nil)
         restoreLibrary()
         restorePlaylists()
+        Task { await LastFMScrobbleQueue.shared.flush() }
     }
 
     private func configureAudioSession() {
@@ -168,7 +175,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         try session.setCategory(
             .playback, 
             mode: .default, 
-            options: [.mixWithOthers, .defaultToSpeaker]
+            options: [.mixWithOthers]
         )
         try session.setActive(true)
         print("Mish Audio Session: Configured successfully with background mixing.")
@@ -676,6 +683,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         hasActivePlayback = true
         currentTime = 0
 
+        resetScrobbleTracking()
         startTimer()
         updateNowPlaying()
         publishLastFMNowPlaying()
@@ -808,9 +816,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         }
         player?.play()
         isPlaying = true
+        // Replaying a finished queue counts as a new play.
+        if !hasActivePlayback { resetScrobbleTracking() }
         hasActivePlayback = true
         startTimer()
         updateNowPlaying()
+        publishLastFMNowPlaying()
     }
 
     func pause() {
@@ -985,9 +996,11 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        lastListenTick = Date()
+        let tick = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self = self, let player = self.player else { return }
             self.currentTime = player.currentTime
+            self.scrobbleTick()
             self.autoMixTick(player)
             guard self.player === player else { return }   // AutoMix just swapped songs
             guard self.isPlaying, let track = self.currentTrack else { return }
@@ -1004,6 +1017,9 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
                 self.beatIntensity = self.beatDetector.beatIntensity
             }
         }
+        // .common keeps it firing while you scroll.
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
     }
 
     // A track finished by itself
@@ -1033,6 +1049,36 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
                 duration: trackDuration
             )
         }
+    }
+
+    // MARK: - Last.fm Scrobbling
+    private func resetScrobbleTracking() {
+        listenedTime = 0
+        lastListenTick = Date()
+        playStartedAt = Date()
+        didScrobble = false
+    }
+
+    /// Last.fm rule: longer than 30s, and heard for half of it or 4 minutes.
+    private func scrobbleTick() {
+        let now = Date()
+        defer { lastListenTick = now }
+        guard isPlaying, let last = lastListenTick else { return }
+        // Counts real listening time, so seeking ahead doesn't count.
+        listenedTime += min(now.timeIntervalSince(last), 1)
+
+        guard !didScrobble, let track = currentTrack,
+              duration > 30, listenedTime >= min(duration / 2, 240),
+              LastFMClient.isRealArtist(track.artist) else { return }
+        didScrobble = true
+
+        let scrobble = LastFMScrobble(
+            artist: track.artist,
+            title: track.title,
+            album: track.album == "Unknown Album" ? "" : track.album,
+            duration: Int(duration.rounded()),
+            timestamp: Int(playStartedAt.timeIntervalSince1970))
+        Task { await LastFMScrobbleQueue.shared.add(scrobble) }
     }
 
     // MARK: - Lock screen / Control Center info
