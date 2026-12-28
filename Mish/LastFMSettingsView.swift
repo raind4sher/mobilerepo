@@ -74,7 +74,14 @@ struct LastFMSettingsView: View {
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Mish opens Last.fm in your browser for approval. After approving it, return here and tap the finish button. Track changes are sent as Now Playing updates; this does not submit scrobbles.")
+                    Text("Mish opens Last.fm in your browser for approval. After approving it, return here and tap the finish button. Songs longer than 30 seconds scrobble after half the track or 4 minutes. Offline scrobbles are saved and sent later.")
+                }
+
+                if let activity = LastFMClient.lastStatus {
+                    Section("Last activity") {
+                        Text(activity)
+                            .textSelection(.enabled)
+                    }
                 }
 
                 if let statusMessage {
