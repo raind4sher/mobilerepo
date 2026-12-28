@@ -8,7 +8,7 @@ enum LastFMClient {
     private static let endpoint = URL(string: "https://ws.audioscrobbler.com/2.0/")!
     private static let keychainService = "dev.mish.player.lastfm"
     private static let secretAccount = "api-secret"
-    private static let sessionAccount = "session-key"
+    fileprivate static let sessionAccount = "session-key"
     private static let pendingTokenAccount = "pending-auth-token"
     private static let apiKeyDefaults = "mish.lastfm.apiKey"
     private static let usernameDefaults = "mish.lastfm.username"
@@ -98,7 +98,7 @@ enum LastFMClient {
         return username
     }
 
-    /// Sends only a Now Playing update. This does not submit a scrobble.
+    /// Sends a Now Playing update. Scrobbles go through LastFMScrobbleQueue.
     /// It is intentionally called by PlayerModel on track starts/metadata updates,
     /// not on pause, seek, or timer ticks.
     static func updateNowPlaying(
@@ -113,7 +113,7 @@ enum LastFMClient {
 
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty, !cleanArtist.isEmpty else { return }
+        guard !cleanTitle.isEmpty, isRealArtist(cleanArtist) else { return }
 
         var parameters: [String: String] = [
             "api_key": savedAPIKey,
@@ -132,13 +132,31 @@ enum LastFMClient {
 
         do {
             _ = try await call(parameters, secret: secret)
+            report("Now Playing sent: \(cleanArtist) - \(cleanTitle)")
         } catch {
+            report("Now Playing failed: \(error.localizedDescription)")
             // Network/auth failures must never interrupt local playback.
             print("Mish Last.fm Now Playing update failed: \(error.localizedDescription)")
         }
     }
 
+    static func isRealArtist(_ artist: String) -> Bool {
+        let clean = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !clean.isEmpty && clean.caseInsensitiveCompare("Unknown Artist") != .orderedSame
+    }
+
+    /// Last result, shown in the Last.fm settings screen.
+    static var lastStatus: String? {
+        UserDefaults.standard.string(forKey: "mish.lastfm.status")
+    }
+
+    fileprivate static func report(_ message: String) {
+        print("Mish Last.fm: \(message)")
+        UserDefaults.standard.set(message, forKey: "mish.lastfm.status")
+    }
+
     static func disconnect() {
+        Task { await LastFMScrobbleQueue.shared.clear() }
         Keychain.delete(sessionAccount)
         Keychain.delete(pendingTokenAccount)
         UserDefaults.standard.removeObject(forKey: usernameDefaults)
@@ -148,14 +166,14 @@ enum LastFMClient {
         (try? Keychain.value(for: sessionAccount)) != nil
     }
 
-    private static func requiredSecret() throws -> String {
+    fileprivate static func requiredSecret() throws -> String {
         guard let secret = try? Keychain.value(for: secretAccount), !secret.isEmpty else {
             throw LastFMError.missingAPISecret
         }
         return secret
     }
 
-    private static func call(_ parameters: [String: String], secret: String) async throws -> [String: Any] {
+    fileprivate static func call(_ parameters: [String: String], secret: String) async throws -> [String: Any] {
         var signedParameters = parameters
         signedParameters["api_sig"] = signature(for: parameters, secret: secret)
         signedParameters["format"] = "json"
@@ -164,7 +182,9 @@ enum LastFMClient {
         components.queryItems = signedParameters
             .sorted { $0.key < $1.key }
             .map { URLQueryItem(name: $0.key, value: $0.value) }
-        guard let bodyString = components.percentEncodedQuery,
+        // "+" means space in a form body, so it must be escaped or the signature won't match.
+        guard let bodyString = components.percentEncodedQuery?
+                .replacingOccurrences(of: "+", with: "%2B"),
               let body = bodyString.data(using: .utf8) else {
             throw LastFMError.invalidRequest
         }
@@ -177,16 +197,16 @@ enum LastFMClient {
         request.timeoutInterval = 15
 
         let (data, response) = try await URLSession.shared.data(for: request)
+        // Last.fm sends its error details with non-2xx statuses, so read the body first.
+        let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let parsed, let code = parsed["error"] as? Int {
+            let message = parsed["message"] as? String ?? "Unknown error"
+            throw LastFMError.api(code, message)
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw LastFMError.httpFailure
         }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LastFMError.invalidResponse
-        }
-        if let rawError = json["error"] {
-            let message = json["message"] as? String ?? "Last.fm returned error \(rawError)."
-            throw LastFMError.api(message)
-        }
+        guard let json = parsed else { throw LastFMError.invalidResponse }
         return json
     }
 
@@ -263,7 +283,7 @@ private enum LastFMError: LocalizedError {
     case invalidResponse
     case httpFailure
     case keychainFailure(OSStatus)
-    case api(String)
+    case api(Int, String)
 
     var errorDescription: String? {
         switch self {
@@ -281,8 +301,82 @@ private enum LastFMError: LocalizedError {
             return "Last.fm could not be reached. Check your connection and try again."
         case .keychainFailure(let status):
             return "iOS Keychain error (\(status))."
-        case .api(let message):
-            return message
+        case .api(let code, let message):
+            return "Last.fm error \(code): \(message)"
+        }
+    }
+}
+
+struct LastFMScrobble: Codable {
+    let artist: String
+    let title: String
+    let album: String
+    let duration: Int
+    /// Unix time when the song started.
+    let timestamp: Int
+}
+
+/// Saves scrobbles to disk first, so ones made offline get sent later.
+actor LastFMScrobbleQueue {
+    static let shared = LastFMScrobbleQueue()
+    private let key = "mish.lastfm.pendingScrobbles"
+    private var isSending = false
+
+    private var pending: [LastFMScrobble] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+            return (try? JSONDecoder().decode([LastFMScrobble].self, from: data)) ?? []
+        }
+        set {
+            UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key)
+        }
+    }
+
+    func add(_ scrobble: LastFMScrobble) async {
+        guard LastFMClient.isConnected else { return }
+        pending.append(scrobble)
+        await flush()
+    }
+
+    func clear() {
+        pending = []
+    }
+
+    func flush() async {
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+
+        while !pending.isEmpty {
+            guard let secret = try? LastFMClient.requiredSecret(),
+                  let session = try? Keychain.value(for: LastFMClient.sessionAccount) else { return }
+
+            let batch = Array(pending.prefix(50))
+            var parameters = [
+                "api_key": LastFMClient.savedAPIKey,
+                "method": "track.scrobble",
+                "sk": session
+            ]
+            for (i, item) in batch.enumerated() {
+                parameters["artist[\(i)]"] = item.artist
+                parameters["track[\(i)]"] = item.title
+                parameters["timestamp[\(i)]"] = String(item.timestamp)
+                parameters["duration[\(i)]"] = String(item.duration)
+                if !item.album.isEmpty { parameters["album[\(i)]"] = item.album }
+            }
+
+            do {
+                let response = try await LastFMClient.call(parameters, secret: secret)
+                let summary = (response["scrobbles"] as? [String: Any])?["@attr"] as? [String: Any]
+                let accepted = summary?["accepted"].map { "\($0)" } ?? "?"
+                let ignored = summary?["ignored"].map { "\($0)" } ?? "?"
+                pending = Array(pending.dropFirst(batch.count))
+                LastFMClient.report("Scrobbles accepted: \(accepted), ignored: \(ignored)")
+            } catch {
+                // Kept in the queue for the next try.
+                LastFMClient.report("Scrobble failed: \(error.localizedDescription)")
+                return
+            }
         }
     }
 }
