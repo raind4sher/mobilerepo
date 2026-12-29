@@ -242,6 +242,11 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         scan()
     }
 
+    /// Re-scans the library after new files are saved (for example downloads).
+    func rescanLibrary() {
+        scan()
+    }
+
     /// Excludes a track from the queue without removing it from the library.
     func removeFromQueue(_ track: Track) {
         queueExcludedURLs.insert(trackKey(track.url))

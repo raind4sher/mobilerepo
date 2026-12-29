@@ -249,6 +249,8 @@ struct ContentView: View {
     @AppStorage("mishAlbumBlurRadius")
     private var albumBlurRadius = 55.0
     @StateObject private var lyricsModel = LyricsModel()
+    @StateObject private var downloadCenter = DownloadCenter()
+    @State private var showDownloader = false
     @EnvironmentObject private var settings: MishSettings
     @EnvironmentObject private var themeStore: MishThemeStore
     @State private var showAppearanceSettings = false
@@ -491,6 +493,10 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             MishThemeEditorView()
                 .environmentObject(themeStore)
         }
+        .sheet(isPresented: $showDownloader) {
+            DownloadView(center: downloadCenter)
+                .environmentObject(player)
+        }
         .task(id: player.currentTrack?.url) {
             guard let track = player.currentTrack else {
                 lyricsModel.clear()
@@ -601,6 +607,11 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 Button("Add music files…") {
                     importFolder = false
                     showImporter = true
+                }
+                Button {
+                    showDownloader = true
+                } label: {
+                    Label("Download audio…", systemImage: "arrow.down.circle")
                 }
                 Button {
                     showAppearanceSettings = true

@@ -72,6 +72,7 @@ fun MainScreen(vm: PlayerViewModel) {
     var showAppearance by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showThemeEditor by remember { mutableStateOf(false) }
+    var showDownload by remember { mutableStateOf(false) }
 
     val pickFolder = rememberFolderPicker { uri, flags -> vm.addFolder(uri, flags) }
     val pickFiles = rememberAudioFilesPicker { uris, flags -> vm.addFiles(uris, flags) }
@@ -111,6 +112,7 @@ fun MainScreen(vm: PlayerViewModel) {
                 onAppearance = { showAppearance = true },
                 onThemeEditor = { showThemeEditor = true },
                 onSettings = { showSettings = true },
+                onDownload = { showDownload = true },
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
@@ -134,6 +136,7 @@ fun MainScreen(vm: PlayerViewModel) {
     if (showAppearance) AppearanceSheet(vm) { showAppearance = false }
     if (showSettings) SettingsSheet(vm) { showSettings = false }
     if (showThemeEditor) ThemeEditorSheet(vm) { showThemeEditor = false }
+    if (showDownload) DownloadSheet(vm) { showDownload = false }
 }
 
 @Composable
@@ -144,6 +147,7 @@ private fun TopBar(
     onAppearance: () -> Unit,
     onThemeEditor: () -> Unit,
     onSettings: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     val main = LocalMishMain.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -164,6 +168,10 @@ private fun TopBar(
                 DropdownMenuItem(
                     text = { Text("Add music files…") },
                     onClick = { menuOpen = false; onAddFiles() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Download audio…") },
+                    onClick = { menuOpen = false; onDownload() },
                 )
                 DropdownMenuItem(
                     text = { Text("Appearance") },

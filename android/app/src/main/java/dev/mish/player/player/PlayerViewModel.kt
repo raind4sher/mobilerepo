@@ -26,6 +26,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.mish.player.BuildConfig
+import dev.mish.player.DownloadItem
+import dev.mish.player.DownloadState
 import dev.mish.player.MishApplication
 import dev.mish.player.MishPlaylist
 import dev.mish.player.RepeatMode
@@ -39,6 +41,7 @@ import dev.mish.player.audio.MishScratchEngine
 import dev.mish.player.audio.SpectrumTap
 import dev.mish.player.discord.DiscordArtworkCache
 import dev.mish.player.discord.DiscordBridge
+import dev.mish.player.net.AudioDownloader
 import dev.mish.player.net.LastFMScrobble
 import dev.mish.player.net.LastFm
 import dev.mish.player.net.LyricsController
@@ -47,6 +50,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,6 +133,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var discordReady by mutableStateOf(false)
         private set
 
+    /** Active and recent YouTube / SoundCloud downloads. */
+    var downloads by mutableStateOf<List<DownloadItem>>(emptyList())
+        private set
+
     /** True when the Discord SDK is included in this build. */
     val discordAvailable: Boolean
         get() = DiscordBridge.isAvailable
@@ -200,6 +209,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastListenTick = 0L
     private var playStartedAtSec = 0L
     private var didScrobble = false
+
+    private val downloadMutex = Mutex()
+    private val downloadIndexLock = Any()
 
     private var discordJob: Job? = null
     private var discordLastStartMs = 0L
@@ -780,7 +792,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 scan = scanRoots(savedRoots)
                 attempt++
             }
-            val base = scan.files
+            val downloadFiles = downloadedPairs()
+            val base = (scan.files + downloadFiles)
+                .distinctBy { it.first.toString() }
                 .filter { it.first.toString() !in removedIds }
                 .sortedBy { it.first.toString().lowercase() }
             val initial = base.map { (uri, _) ->
@@ -791,12 +805,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             if (initial.isNotEmpty()) writeLibraryIndex(initial)
-            logLib("Scan: folders=${savedRoots.size}, readable=${scan.readable}, songs=${initial.size}, tries=$attempt")
+            logLib("Scan: folders=${savedRoots.size}, readable=${scan.readable}, songs=${initial.size}, downloads=${downloadFiles.size}, tries=$attempt")
             withContext(Dispatchers.Main) {
                 if (savedRoots.isEmpty()) {
                     if (roots.isNotEmpty()) {
                         // Folder list changed while we were scanning; scan again with the real list.
                         rescan()
+                        return@withContext
+                    }
+                    if (initial.isNotEmpty()) {
+                        tracks = initial
+                        needsFolderPermission = false
+                        libraryStatus = "Found ${initial.size} downloaded song(s)"
+                        persistLibrary()
+                        loadMetadata(base)
                         return@withContext
                     }
                     tracks = emptyList()
@@ -945,27 +967,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         metadataJob?.cancel()
         metadataJob = viewModelScope.launch(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()
+            val downloadMeta = readDownloadIndex()
             val batch = mutableListOf<Track>()
             for ((uri, coverUri) in files) {
                 if (!isActive) break
                 val id = uri.toString()
-                var title: String? = null
-                var artist: String? = null
-                var album: String? = null
-                var dur = 0L
-                var art: Bitmap? = null
-                var artUri: String? = null
-                try {
-                    retriever.setDataSource(app, uri)
-                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
-                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.trim()?.takeIf { it.isNotEmpty() }
-                    album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }
-                    dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    val embedded = retriever.embeddedPicture
-                    if (embedded != null) art = decodeScaled(embedded)
-                } catch (_: Throwable) {
-                    // unreadable file: fall back to the file name
+                val saved = downloadMeta[id]
+                var title: String? = saved?.title
+                var artist: String? = saved?.artist
+                var album: String? = saved?.album
+                var dur = saved?.durationMs ?: 0L
+                var art: Bitmap? = saved?.artworkUri?.let { u ->
+                    runCatching { Uri.parse(u).path?.let { path -> BitmapFactory.decodeFile(path) } }.getOrNull()
+                }
+                var artUri: String? = saved?.artworkUri
+                if (saved == null) {
+                    try {
+                        retriever.setDataSource(app, uri)
+                        title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+                        artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.trim()?.takeIf { it.isNotEmpty() }
+                        album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }
+                        dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        val embedded = retriever.embeddedPicture
+                        if (embedded != null) art = decodeScaled(embedded)
+                    } catch (_: Throwable) {
+                        // unreadable file: fall back to the file name
+                    }
                 }
                 if (art == null && coverUri != null) {
                     art = runCatching {
@@ -1188,6 +1216,191 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         playlists = playlists.map { if (it.id == id) it.copy(coverFilename = null) else it }
         savePlaylists()
+    }
+
+    // MARK: - Downloads (YouTube / SoundCloud)
+
+    /** Adds a download for a YouTube or SoundCloud link. Returns false when the text has no link. */
+    fun enqueueDownload(raw: String): Boolean {
+        val link = AudioDownloader.extractLink(raw) ?: return false
+        val id = UUID.randomUUID().toString()
+        downloads = downloads + DownloadItem(id = id, link = link, state = DownloadState.WAITING)
+        viewModelScope.launch {
+            downloadMutex.withLock { runDownload(id, link) }
+        }
+        return true
+    }
+
+    fun dismissDownload(id: String) {
+        downloads = downloads.filterNot {
+            it.id == id && (it.state == DownloadState.DONE || it.state == DownloadState.FAILED)
+        }
+    }
+
+    fun clearFinishedDownloads() {
+        downloads = downloads.filterNot {
+            it.state == DownloadState.DONE || it.state == DownloadState.FAILED
+        }
+    }
+
+    private fun updateDownload(id: String, change: (DownloadItem) -> DownloadItem) {
+        downloads = downloads.map { if (it.id == id) change(it) else it }
+    }
+
+    private fun failDownload(id: String, message: String) {
+        updateDownload(id) {
+            it.copy(state = DownloadState.FAILED, error = message, progress = 0f)
+        }
+    }
+
+    private suspend fun runDownload(id: String, link: String) {
+        updateDownload(id) { it.copy(state = DownloadState.RESOLVING, error = null) }
+        val resolved = try {
+            AudioDownloader.resolve(link)
+        } catch (e: Exception) {
+            failDownload(id, e.message ?: "Could not resolve that link.")
+            return
+        }
+        updateDownload(id) {
+            it.copy(
+                state = DownloadState.DOWNLOADING,
+                title = resolved.title,
+                artist = resolved.artist,
+                progress = 0f,
+            )
+        }
+        val temp = File(downloadsDir, "tmp-${id}.${resolved.extension}")
+        try {
+            AudioDownloader.downloadToFile(resolved, temp) { value ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    updateDownload(id) {
+                        if (it.state == DownloadState.DOWNLOADING) it.copy(progress = value.coerceIn(0f, 1f))
+                        else it
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            temp.delete()
+            failDownload(id, e.message ?: "The download failed.")
+            return
+        }
+        try {
+            val cleanBase = sanitizeFileName("${resolved.artist} - ${resolved.title}")
+                .ifEmpty { "mish-download" }
+            var target = File(downloadsDir, "$cleanBase.${resolved.extension}")
+            var n = 2
+            while (target.exists()) {
+                target = File(downloadsDir, "$cleanBase ($n).${resolved.extension}")
+                n++
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            val trackId = Uri.fromFile(target).toString()
+            var artUri: String? = null
+            resolved.artworkUrl?.let { artUrl ->
+                val bytes = withContext(Dispatchers.IO) { AudioDownloader.fetchBytes(artUrl) }
+                val bitmap = bytes?.let { decodeScaled(it) }
+                if (bitmap != null) artUri = saveArtworkFile(trackId, bitmap)
+            }
+            synchronized(downloadIndexLock) {
+                val map = readDownloadIndex().toMutableMap()
+                map[trackId] = DownloadMeta(
+                    title = resolved.title,
+                    artist = resolved.artist,
+                    album = resolved.album,
+                    durationMs = resolved.durationMs,
+                    artworkUri = artUri,
+                )
+                writeDownloadIndex(map)
+            }
+            updateDownload(id) {
+                it.copy(state = DownloadState.DONE, progress = 1f, title = resolved.title, artist = resolved.artist)
+            }
+            withContext(Dispatchers.Main) {
+                libraryStatus = "Downloaded ${resolved.title}"
+                rescan()
+            }
+        } catch (e: Exception) {
+            temp.delete()
+            failDownload(id, e.message ?: "Could not save the download.")
+        }
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        return raw
+            .replace(Regex("[\\\\/:*?\"<>|\u0000-\u001F]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.')
+            .take(80)
+            .trim()
+    }
+
+    private data class DownloadMeta(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val durationMs: Long,
+        val artworkUri: String?,
+    )
+
+    private val downloadsDir: File
+        get() = File(app.filesDir, "downloads").apply { mkdirs() }
+
+    private val downloadsIndexFile: File
+        get() = File(app.filesDir, "downloads.json")
+
+    private fun readDownloadIndex(): Map<String, DownloadMeta> {
+        val map = LinkedHashMap<String, DownloadMeta>()
+        runCatching {
+            if (!downloadsIndexFile.exists()) return@runCatching
+            val arr = JSONArray(downloadsIndexFile.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isBlank()) continue
+                map[id] = DownloadMeta(
+                    title = o.optString("title").ifBlank { "Unknown Track" },
+                    artist = o.optString("artist").ifBlank { "Unknown Artist" },
+                    album = o.optString("album").ifBlank { "Unknown Album" },
+                    durationMs = o.optLong("durationMs", 0L),
+                    artworkUri = if (o.isNull("artworkUri")) null else o.optString("artworkUri").takeIf { it.isNotBlank() },
+                )
+            }
+        }
+        return map
+    }
+
+    private fun writeDownloadIndex(map: Map<String, DownloadMeta>) {
+        runCatching {
+            val arr = JSONArray()
+            for ((id, meta) in map) {
+                arr.put(JSONObject().apply {
+                    put("id", id)
+                    put("title", meta.title)
+                    put("artist", meta.artist)
+                    put("album", meta.album)
+                    put("durationMs", meta.durationMs)
+                    put("artworkUri", meta.artworkUri ?: JSONObject.NULL)
+                })
+            }
+            downloadsIndexFile.writeText(arr.toString())
+        }
+    }
+
+    /** Audio files saved by the downloader, shown in the library even without a music folder. */
+    private fun downloadedPairs(): List<Pair<Uri, Uri?>> {
+        val files = downloadsDir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in AUDIO_EXTS && !it.name.startsWith("tmp-") }
+            ?: return emptyList()
+        val meta = readDownloadIndex()
+        return files.map { file ->
+            val uri = Uri.fromFile(file)
+            val art = meta[uri.toString()]?.artworkUri?.let { Uri.parse(it) }
+            uri to art
+        }
     }
 
     // MARK: - Discord Rich Presence
