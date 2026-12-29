@@ -35,7 +35,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -64,6 +66,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.mish.player.CrashLog
 import dev.mish.player.MishBaseTheme
 import dev.mish.player.MishLayoutStyle
 import dev.mish.player.data.MishGreeting
@@ -92,6 +96,8 @@ fun MishRoot() {
 
     val recordLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val context = LocalContext.current
+    var crashReport by remember { mutableStateOf(CrashLog.read(context)) }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         recordLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -120,7 +126,13 @@ fun MishRoot() {
 
     CompositionLocalProvider(LocalMishAccent provides accent, LocalMishMain provides main) {
         Box(Modifier.fillMaxSize().background(Color(0xFF08080A))) {
-            when (stage) {
+            val report = crashReport
+            if (report != null) {
+                CrashScreen(report) {
+                    CrashLog.clear(context)
+                    crashReport = null
+                }
+            } else when (stage) {
                 Stage.INTRO -> MishLogoIntro {
                     stage = when {
                         !settings.setupComplete -> Stage.SETUP
@@ -140,6 +152,46 @@ fun MishRoot() {
                 Stage.MAIN -> MainScreen(vm)
             }
         }
+    }
+}
+
+// MARK: - Crash screen
+
+@Composable
+private fun CrashScreen(report: String, onDismiss: () -> Unit) {
+    val accent = LocalMishAccent.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF08080A))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("mish crashed last time", fontFamily = MishFont, color = accent, fontSize = 22.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(6.dp))
+        Text("Send a screenshot of this to the dev", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(14.dp))
+        Text(
+            report,
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(18.dp))
+        Box(
+            Modifier
+                .clip(CircleShape)
+                .background(accent)
+                .clickable { onDismiss() }
+                .padding(horizontal = 26.dp, vertical = 12.dp)
+        ) {
+            Text("Continue", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

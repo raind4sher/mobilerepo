@@ -63,6 +63,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val prefs = app.getSharedPreferences("mish.library", android.content.Context.MODE_PRIVATE)
 
+    // Must be declared before init: loadLibraryState() and rescan() run from init.
+    private val diagLines = mutableListOf<String>()
+    private val diagFile: File
+        get() = File(app.filesDir, "library-log.txt")
+    private val rootsBackupFile: File
+        get() = File(app.filesDir, "roots.txt")
+    private var emptyRescanRetries = 0
+
     // MARK: - UI state
 
     var tracks by mutableStateOf<List<Track>>(emptyList())
@@ -528,13 +536,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // MARK: - Library scanning
 
-    private val diagLines = mutableListOf<String>()
-    private val diagFile: File
-        get() = File(app.filesDir, "library-log.txt")
-    private val rootsBackupFile: File
-        get() = File(app.filesDir, "roots.txt")
-    private var emptyRescanRetries = 0
-
     private fun logLib(msg: String) {
         Log.i("MishLibrary", msg)
         val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
@@ -564,6 +565,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         updateFolderPermissionState()
         loadCachedLibrary()
         logLib("Start v${BuildConfig.VERSION_NAME}: folders=${roots.size}, access=${hasDurableAccess}, cached=${tracks.size}")
+        dev.mish.player.CrashLog.firstLine(app)?.let { logLib("Last crash: $it") }
         libraryStatus = when {
             roots.isEmpty() -> "No music folder picked"
             tracks.isNotEmpty() -> "${tracks.size} saved song(s), ${roots.size} folder(s)"
@@ -740,8 +742,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun rescan() {
         scanJob?.cancel()
+        // Read the folder list on the calling thread. Compose state written during composition
+        // is private to that snapshot and not visible to a background thread until it is applied.
+        val savedRoots = roots.toList()
         scanJob = viewModelScope.launch(Dispatchers.IO) {
-            val savedRoots = roots
             var scan = scanRoots(savedRoots)
             var attempt = 1
             while (savedRoots.isNotEmpty() && scan.files.isEmpty() && attempt < 6) {
@@ -764,6 +768,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             logLib("Scan: folders=${savedRoots.size}, readable=${scan.readable}, songs=${initial.size}, tries=$attempt")
             withContext(Dispatchers.Main) {
                 if (savedRoots.isEmpty()) {
+                    if (roots.isNotEmpty()) {
+                        // Folder list changed while we were scanning; scan again with the real list.
+                        rescan()
+                        return@withContext
+                    }
                     tracks = emptyList()
                     currentTrack = null
                     queueTracks = emptyList()

@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mish.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.3-android"
+        versionCode = 13
+        versionName = "0.6.8-android"
     }
 
     signingConfigs {
