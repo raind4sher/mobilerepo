@@ -170,12 +170,11 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func configureAudioSession() {
     let session = AVAudioSession.sharedInstance()
     do {
-        // By adding options, you tell iOS to mix your music with Roblox 
-        // and force the output cleanly through the iPhone's bottom speakers.
+        // removing mixwithothers cuz i actively tried to kill the function in real time 
         try session.setCategory(
             .playback, 
             mode: .default, 
-            options: [.mixWithOthers]
+            options: []
         )
         try session.setActive(true)
         print("Mish Audio Session: Configured successfully with background mixing.")
