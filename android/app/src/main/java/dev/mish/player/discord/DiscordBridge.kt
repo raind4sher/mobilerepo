@@ -119,7 +119,9 @@ object DiscordBridge {
         val t = transport ?: return
         if (!isReady) return
         val activity = JSONObject().apply {
-            // 2 = Listening
+            // 2 = Listening. The RPC path needs the app name in the activity,
+            // otherwise Discord shows the generic "Game" label.
+            put("name", "mish")
             put("type", 2)
             put("details", title)
             put("state", artist)
