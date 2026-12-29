@@ -3,6 +3,9 @@ package dev.mish.player.discord
 import android.content.Context
 import android.os.Process
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.util.UUID
 
@@ -17,6 +20,12 @@ object DiscordBridge {
     const val APP_ID = 1526800456377040896L
     private const val TAG = "MishDiscord"
 
+    var status by mutableStateOf("Off")
+        private set
+    var logText by mutableStateOf("")
+        private set
+
+    private val lines = mutableListOf<String>()
     private var transport: DiscordTransport? = null
     private var started = false
     private var ready = false
@@ -30,17 +39,33 @@ object DiscordBridge {
     val isReady: Boolean
         get() = started && ready && !signedOut
 
+    private fun log(msg: String) {
+        Log.i(TAG, msg)
+        synchronized(lines) {
+            val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            lines.add("$ts $msg")
+            while (lines.size > 10) lines.removeAt(0)
+            logText = lines.joinToString("\n")
+        }
+    }
+
     fun start(context: Context) {
         if (started) return
         if (!DiscordTransport.isAvailable) {
-            Log.i(TAG, "Discord SDK not in this build (AAR missing); skipping")
+            status = "Not in this build"
+            log("Discord SDK not in this build (AAR missing)")
             return
         }
         signedOut = false
+        ready = false
         pendingPresence = null
+        status = "Connecting"
+        log("Start appId=$APP_ID")
         val t = DiscordTransport(context)
         transport = t
         t.onConnected = {
+            status = "Connected, handshake"
+            log("RPC service connected, sending handshake")
             // Discord RPC handshake frame.
             t.send(JSONObject().apply {
                 put("v", 1)
@@ -50,7 +75,8 @@ object DiscordBridge {
         }
         t.onFrame = { frame -> handleFrame(t, frame) }
         t.onClosed = { reason ->
-            Log.i(TAG, "Discord connection closed: $reason")
+            log("Connection closed: $reason")
+            status = "Closed: $reason"
             ready = false
         }
         started = true
@@ -69,6 +95,8 @@ object DiscordBridge {
         ready = false
         started = false
         pendingPresence = null
+        status = "Off"
+        log("Disconnected")
     }
 
     fun clear() {
@@ -76,6 +104,7 @@ object DiscordBridge {
         val t = transport ?: return
         if (!ready) return
         sendActivity(t, null)
+        log("Presence cleared")
     }
 
     fun nowPlaying(
@@ -112,7 +141,13 @@ object DiscordBridge {
             })
             put("nonce", UUID.randomUUID().toString())
         }
-        if (ready) sendActivity(t, activity) else pendingPresence = frame
+        if (ready) {
+            sendActivity(t, activity)
+            log("Presence: $title - $artist")
+        } else {
+            pendingPresence = frame
+            log("Presence queued (not ready yet)")
+        }
     }
 
     private fun sendActivity(t: DiscordTransport, activity: JSONObject?) {
@@ -125,29 +160,29 @@ object DiscordBridge {
             put("args", args)
             put("nonce", UUID.randomUUID().toString())
         }
-        t.send(frame.toString())
+        val sent = t.send(frame.toString())
+        if (!sent) log("sendFrame failed (not connected?)")
     }
 
     private fun handleFrame(t: DiscordTransport, frame: String) {
+        log("Recv: ${frame.take(160)}")
         val json = runCatching { JSONObject(frame) }.getOrNull() ?: return
         when (json.optInt("op", -1)) {
             3 -> t.send(JSONObject().put("op", 4).toString()) // PING -> PONG
-            1 -> {
-                val evt = json.optString("evt")
-                if (evt == "READY") {
-                    ready = true
-                    val pending = pendingPresence
-                    pendingPresence = null
-                    if (pending != null) {
-                        runCatching {
-                            val args = pending.optJSONObject("args")
-                            sendActivity(t, args?.optJSONObject("activity"))
-                        }
-                    }
-                } else if (evt == "ERROR") {
-                    Log.w(TAG, "Discord RPC error: ${json.optJSONObject("data")}")
-                }
+        }
+        val evt = json.optString("evt")
+        if (evt == "READY") {
+            ready = true
+            status = "Ready"
+            log("Ready")
+            val pending = pendingPresence
+            pendingPresence = null
+            if (pending != null) {
+                val args = pending.optJSONObject("args")
+                sendActivity(t, args?.optJSONObject("activity"))
             }
+        } else if (evt == "ERROR") {
+            log("RPC error: ${json.optJSONObject("data")}")
         }
     }
 }

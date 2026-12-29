@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mish.player.BuildConfig
+import dev.mish.player.discord.DiscordBridge
 import dev.mish.player.player.PlayerViewModel
 
 @Composable
@@ -79,6 +80,22 @@ fun AboutScreen(vm: PlayerViewModel) {
             Spacer(Modifier.height(8.dp))
             Text(
                 vm.libraryLog,
+                color = Color.White.copy(alpha = 0.3f),
+                fontSize = 9.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Text(
+            "Discord: ${if (vm.discordEnabled) DiscordBridge.status else "off"}",
+            color = Color.White.copy(alpha = 0.4f),
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        if (DiscordBridge.logText.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                DiscordBridge.logText,
                 color = Color.White.copy(alpha = 0.3f),
                 fontSize = 9.sp,
                 textAlign = TextAlign.Center,
