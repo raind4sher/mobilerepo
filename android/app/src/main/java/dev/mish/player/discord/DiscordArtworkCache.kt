@@ -85,8 +85,8 @@ object DiscordArtworkCache {
         val (boundary, body) = multipart(fieldName, jpeg)
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 15000
+            connectTimeout = 6000
+            readTimeout = 10000
             doOutput = true
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             setRequestProperty("User-Agent", "Mish/1.0 (Android)")
@@ -111,8 +111,8 @@ object DiscordArtworkCache {
             out.write("\r\n--$boundary--\r\n".toByteArray())
             val conn = (URL("https://catbox.moe/user/api.php").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12000
-                readTimeout = 12000
+                connectTimeout = 6000
+                readTimeout = 10000
                 doOutput = true
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
@@ -173,8 +173,8 @@ object DiscordArtworkCache {
             val entity = if (hasAlbum) "album" else "song"
             val url = URL("https://itunes.apple.com/search?term=${java.net.URLEncoder.encode(term, "UTF-8")}&entity=$entity&limit=5")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 15000
+                connectTimeout = 8000
+                readTimeout = 10000
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             conn.disconnect()

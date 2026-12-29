@@ -205,6 +205,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var discordLastStartMs = 0L
     private var discordLastSentAt = 0L
     private var discordLastDurationMs = 0L
+    private var discordArtTrackId: String? = null
+    private var discordArtUrl: String? = null
 
     private val spectrumTap = SpectrumTap { bands ->
         spectrum = bands.toList()
@@ -1198,6 +1200,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             DiscordBridge.signOut(app)
             discordReady = false
             discordLastStartMs = 0L
+            discordArtTrackId = null
+            discordArtUrl = null
         } else {
             discordEnabled = true
             prefs.edit().putBoolean("discordEnabled", true).apply()
@@ -1230,6 +1234,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             discordLastStartMs = 0L
             return
         }
+        val haveArt = discordArtTrackId == track.id
+        val knownArt = if (haveArt) discordArtUrl else null
+        // Send right away so Discord shows the song even while the cover uploads.
+        sendDiscordPresence(track, knownArt)
+        if (haveArt) return
         discordJob = viewModelScope.launch {
             // Let duration/currentTime settle and swallow bursts of updates.
             delay(400)
@@ -1239,17 +1248,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (DiscordArtworkCache.lastDetail.isNotEmpty()) {
                 DiscordBridge.note("Art: ${DiscordArtworkCache.lastDetail}")
             }
-            if (!discordEnabled || !isPlaying) return@launch
-            val dur = durationMs
-            if (dur <= 0) return@launch
-            val nowMs = System.currentTimeMillis()
-            val startMs = nowMs - currentTimeMs.coerceAtLeast(0L)
-            val endMs = startMs + dur
-            DiscordBridge.nowPlaying(app, track.title, track.artist, track.album, art, startMs, endMs)
-            discordLastStartMs = startMs
-            discordLastSentAt = nowMs
-            discordLastDurationMs = dur
+            if (currentTrack?.id == track.id) {
+                discordArtTrackId = track.id
+                discordArtUrl = art
+            }
+            if (!discordEnabled || !discordReady || !isPlaying) return@launch
+            if (currentTrack?.id != track.id) return@launch
+            sendDiscordPresence(track, art)
         }
+    }
+
+    private fun sendDiscordPresence(track: Track, art: String?) {
+        val dur = durationMs
+        if (dur <= 0) return
+        val nowMs = System.currentTimeMillis()
+        val startMs = nowMs - currentTimeMs.coerceAtLeast(0L)
+        val endMs = startMs + dur
+        DiscordBridge.nowPlaying(app, track.title, track.artist, track.album, art, startMs, endMs)
+        discordLastStartMs = startMs
+        discordLastSentAt = nowMs
+        discordLastDurationMs = dur
     }
 
     // MARK: - Last.fm

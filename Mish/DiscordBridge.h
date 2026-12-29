@@ -15,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
            startMs:(uint64_t)startMs
              endMs:(uint64_t)endMs;
 + (void)clear;
+/// Status and recent events, shown on the About screen for debugging.
++ (NSString *)statusText;
++ (NSString *)logText;
 @end
 
 NS_ASSUME_NONNULL_END

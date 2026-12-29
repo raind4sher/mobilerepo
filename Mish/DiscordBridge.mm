@@ -13,6 +13,29 @@ static bool gSignedOut = false;
 
 static bool Usable(void) { return gClient && gConnected && !gSignedOut; }
 
+// MARK: Diagnostics
+static NSMutableArray<NSString *> *gLogLines;
+static NSString *gStatusText = @"Off";
+
+static void LogLine(NSString *message) {
+    NSLog(@"[Discord] %@", message);
+    static NSDateFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"HH:mm:ss";
+    });
+    if (!gLogLines) gLogLines = [NSMutableArray array];
+    @synchronized (gLogLines) {
+        [gLogLines addObject:[NSString stringWithFormat:@"%@ %@", [fmt stringFromDate:[NSDate date]], message]];
+        while (gLogLines.count > 10) [gLogLines removeObjectAtIndex:0];
+    }
+}
+
+static void SetStatus(NSString *status) {
+    gStatusText = status;
+}
+
 // MARK: Keychain
 static NSString *const kService = @"dev.mish.player.discord";
 static NSString *const kAccount = @"tokens";
@@ -35,7 +58,9 @@ static void SaveTokens(const std::string &access, const std::string &refresh, in
     query[(__bridge id)kSecValueData] = data;
     query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
     OSStatus status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
-    if (status != errSecSuccess) NSLog(@"[Discord] keychain save failed: %d", (int)status);
+    if (status != errSecSuccess) {
+        LogLine([NSString stringWithFormat:@"keychain save failed: %d", (int)status]);
+    }
 }
 
 static NSDictionary *LoadTokens(void) {
@@ -59,14 +84,21 @@ static void ConnectWithToken(const std::string &accessToken, bool connect) {
     gClient->UpdateToken(discordpp::AuthorizationTokenType::Bearer, accessToken,
         [connect](discordpp::ClientResult result) {
             if (!result.Successful()) {
-                NSLog(@"[Discord] update token failed: %s", result.Error().c_str());
+                LogLine([NSString stringWithFormat:@"update token failed: %s", result.Error().c_str()]);
+                SetStatus([NSString stringWithFormat:@"Update token failed: %s", result.Error().c_str()]);
                 return;
             }
-            if (connect) gClient->Connect();
+            LogLine(@"Token updated");
+            if (connect) {
+                SetStatus(@"Connecting");
+                gClient->Connect();
+            }
         });
 }
 
 static void StartAuthorizeFlow(void) {
+    SetStatus(@"Waiting for Discord login");
+    LogLine(@"Starting Discord login");
     auto verifier = gClient->CreateAuthorizationCodeVerifier();
 
     discordpp::AuthorizationArgs args{};
@@ -77,17 +109,21 @@ static void StartAuthorizeFlow(void) {
     gClient->Authorize(args,
         [verifier](discordpp::ClientResult result, std::string code, std::string redirectUri) {
             if (!result.Successful()) {
-                NSLog(@"[Discord] authorize failed: %s", result.Error().c_str());
+                LogLine([NSString stringWithFormat:@"authorize failed: %s", result.Error().c_str()]);
+                SetStatus([NSString stringWithFormat:@"Login failed: %s", result.Error().c_str()]);
                 return;
             }
+            LogLine(@"Authorized, getting token");
             gClient->GetToken(kAppId, code, verifier.Verifier(), redirectUri,
                 [](discordpp::ClientResult result, std::string accessToken,
                    std::string refreshToken, discordpp::AuthorizationTokenType tokenType,
                    int32_t expiresIn, std::string scopes) {
                     if (!result.Successful()) {
-                        NSLog(@"[Discord] token failed: %s", result.Error().c_str());
+                        LogLine([NSString stringWithFormat:@"token failed: %s", result.Error().c_str()]);
+                        SetStatus([NSString stringWithFormat:@"Token failed: %s", result.Error().c_str()]);
                         return;
                     }
+                    LogLine(@"Got token");
                     SaveTokens(accessToken, refreshToken, expiresIn);
                     ConnectWithToken(accessToken, true);
                 });
@@ -102,7 +138,7 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
                   std::string refreshToken, discordpp::AuthorizationTokenType tokenType,
                   int32_t expiresIn, std::string scopes) {
             if (!result.Successful()) {
-                NSLog(@"[Discord] refresh failed: %s", result.Error().c_str());
+                LogLine([NSString stringWithFormat:@"refresh failed: %s", result.Error().c_str()]);
                 DeleteTokens();
                 StartAuthorizeFlow();
                 return;
@@ -114,6 +150,17 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
 
 @implementation DiscordBridge
 
++ (NSString *)statusText {
+    return gStatusText ?: @"Off";
+}
+
++ (NSString *)logText {
+    if (!gLogLines) return @"";
+    @synchronized (gLogLines) {
+        return [gLogLines componentsJoinedByString:@"\n"];
+    }
+}
+
 + (void)start {
     if (gClient) {
         // signed out earlier this session: log in again
@@ -121,33 +168,49 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
         return;
     }
     gSignedOut = false;
+    SetStatus(@"Starting");
 
     gClient = std::make_shared<discordpp::Client>();
     gClient->SetApplicationId(kAppId);
 
     gClient->AddLogCallback([](std::string message, discordpp::LoggingSeverity severity) {
-        NSLog(@"[Discord] %s", message.c_str());
-    }, discordpp::LoggingSeverity::Info);
+        NSLog(@"[Discord sdk] %s", message.c_str());
+    }, discordpp::LoggingSeverity::Warning);
 
     gClient->SetStatusChangedCallback(
         [](discordpp::Client::Status status, discordpp::Client::Error error, int32_t detail) {
             gConnected = (status == discordpp::Client::Status::Ready);
-            NSLog(@"[Discord] status: %s", discordpp::Client::StatusToString(status).c_str());
+            NSString *line = [NSString stringWithFormat:@"status: %s (error: %s %d)",
+                              discordpp::Client::StatusToString(status).c_str(),
+                              discordpp::Client::ErrorToString(error).c_str(), detail];
+            LogLine(line);
+            if (gConnected) {
+                SetStatus(@"Ready");
+            } else if (error != discordpp::Client::Error::None) {
+                SetStatus([NSString stringWithFormat:@"%s: %s",
+                           discordpp::Client::StatusToString(status).c_str(),
+                           discordpp::Client::ErrorToString(error).c_str()]);
+            } else {
+                SetStatus([NSString stringWithFormat:@"%s",
+                           discordpp::Client::StatusToString(status).c_str()]);
+            }
         });
 
     // token is about to expire while we're connected: swap in a fresh one
     gClient->SetTokenExpirationCallback([]() {
-		    NSDictionary *saved = LoadTokens();
-		    RefreshOrReauthorize(saved[@"refresh"], false);
-		});
+        NSDictionary *saved = LoadTokens();
+        RefreshOrReauthorize(saved[@"refresh"], false);
+    });
 
     NSDictionary *saved = LoadTokens();
     NSString *access = saved[@"access"];
     double expiresAt = [saved[@"expiresAt"] doubleValue];
 
     if (access.length > 0 && expiresAt > [[NSDate date] timeIntervalSince1970] + 300) {
+        LogLine(@"Using saved login");
         ConnectWithToken(std::string(access.UTF8String), true);   // saved token still good
     } else if ([saved[@"refresh"] length] > 0) {
+        LogLine(@"Refreshing saved login");
         RefreshOrReauthorize(saved[@"refresh"], true);            // expired: refresh it
     } else {
         StartAuthorizeFlow();                                     // first time
@@ -164,6 +227,8 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
     if (gClient && gConnected) gClient->ClearRichPresence();
     gSignedOut = true;
     DeleteTokens();
+    SetStatus(@"Off");
+    LogLine(@"Disconnected");
 }
 
 + (void)nowPlaying:(NSString *)title
@@ -193,8 +258,13 @@ static void RefreshOrReauthorize(NSString *refresh, bool connect) {
     }
     activity.SetAssets(assets);
 
+    LogLine([NSString stringWithFormat:@"Presence: %@ - %@%@", title, artist,
+             artworkURL.length > 0 ? [NSString stringWithFormat:@" (art: %@)", artworkURL] : @" (no art)"]);
     gClient->UpdateRichPresence(activity, [](discordpp::ClientResult result) {
-        if (!result.Successful()) NSLog(@"[Discord] presence failed: %s", result.Error().c_str());
+        if (!result.Successful()) {
+            LogLine([NSString stringWithFormat:@"presence failed: %s", result.Error().c_str()]);
+            SetStatus([NSString stringWithFormat:@"Presence failed: %s", result.Error().c_str()]);
+        }
     });
 }
 
