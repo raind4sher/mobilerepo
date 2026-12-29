@@ -1236,6 +1236,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val art = withContext(Dispatchers.IO) {
                 DiscordArtworkCache.url(app, track.artist, track.album, track.title, track.artwork)
             }
+            if (DiscordArtworkCache.lastDetail.isNotEmpty()) {
+                DiscordBridge.note("Art: ${DiscordArtworkCache.lastDetail}")
+            }
             if (!discordEnabled || !isPlaying) return@launch
             val dur = durationMs
             if (dur <= 0) return@launch

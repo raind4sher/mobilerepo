@@ -49,6 +49,11 @@ object DiscordBridge {
         }
     }
 
+    /** Adds a line to the Discord log shown on the About tab. */
+    fun note(msg: String) {
+        log(msg)
+    }
+
     fun start(context: Context) {
         if (started) return
         if (!DiscordTransport.isAvailable) {

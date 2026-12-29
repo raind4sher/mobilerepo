@@ -83,7 +83,10 @@ object LastFm {
         val token = response.optString("token")
         if (token.isEmpty()) throw LastFmException("Last.fm returned an unexpected response.")
         p.edit().putString("pendingToken", token).apply()
-        return URL("https://www.last.fm/api/auth/?api_key=" + URLEncoder.encode(apiKey, "UTF-8"))
+        return URL(
+            "https://www.last.fm/api/auth/?api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
+                "&token=" + URLEncoder.encode(token, "UTF-8")
+        )
     }
 
     suspend fun finishAuthorization(): String {
