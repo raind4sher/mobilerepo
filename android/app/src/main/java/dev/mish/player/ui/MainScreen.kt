@@ -169,6 +169,10 @@ private fun TopBar(
                     text = { Text("Appearance") },
                     onClick = { menuOpen = false; onAppearance() },
                 )
+                DropdownMenuItem(
+                    text = { Text(if (vm.discordEnabled) "Disconnect Discord" else "Connect Discord") },
+                    onClick = { menuOpen = false; vm.toggleDiscord() },
+                )
             }
         }
         Text(

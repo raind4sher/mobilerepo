@@ -37,6 +37,8 @@ import dev.mish.player.audio.AutoMixRouter
 import dev.mish.player.audio.MishBeatDetector
 import dev.mish.player.audio.MishScratchEngine
 import dev.mish.player.audio.SpectrumTap
+import dev.mish.player.discord.DiscordArtworkCache
+import dev.mish.player.discord.DiscordBridge
 import dev.mish.player.net.LastFMScrobble
 import dev.mish.player.net.LastFm
 import dev.mish.player.net.LyricsController
@@ -120,6 +122,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var libraryLog by mutableStateOf("")
         private set
 
+    /** Discord Rich Presence toggle, saved between launches. */
+    var discordEnabled by mutableStateOf(prefs.getBoolean("discordEnabled", false))
+        private set
+    var discordReady by mutableStateOf(false)
+        private set
+
+    /** True when the Discord SDK is included in this build. */
+    val discordAvailable: Boolean
+        get() = DiscordBridge.isAvailable
+
     /** True when every saved folder still has durable read access. */
     val hasDurableAccess: Boolean
         get() = roots.isNotEmpty() && roots.all { hasPersistedAccess(it) }
@@ -189,6 +201,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var playStartedAtSec = 0L
     private var didScrobble = false
 
+    private var discordJob: Job? = null
+    private var discordLastStartMs = 0L
+    private var discordLastSentAt = 0L
+    private var discordLastDurationMs = 0L
+
     private val spectrumTap = SpectrumTap { bands ->
         spectrum = bands.toList()
         beatDetector.process(bands, currentTimeMs / 1000.0)
@@ -207,6 +224,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         rescan()
+        if (discordEnabled) DiscordBridge.start(app)
     }
 
     // MARK: - Controller
@@ -219,6 +237,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 resetScrobble()
                 currentTrack?.let { publishNowPlaying(it) }
             }
+            updateDiscordPresence()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -231,6 +250,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 isPlaying = false
                 currentTimeMs = 0L
                 beatDetector.reset()
+                updateDiscordPresence()
             } else if (playbackState == Player.STATE_READY) {
                 refreshDuration()
             }
@@ -284,17 +304,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             lyrics.clear()
             viewModelScope.launch { lyrics.load(track.artist, track.title) }
             publishNowPlaying(track)
+            updateDiscordPresence()
         }
     }
 
     private fun refreshDuration() {
         val c = controller ?: return
         val d = c.duration
+        val before = durationMs
         if (d > 0 && d != C.TIME_UNSET) durationMs = d
         else currentTrack?.let { if (it.durationMs > 0) durationMs = it.durationMs }
+        if (durationMs != before && discordEnabled && discordReady) updateDiscordPresence()
     }
 
     private fun tick() {
+        if (discordEnabled || discordReady) discordTick()
         val c = controller ?: return
         if (isScratching) {
             scratchEngine?.let { currentTimeMs = (it.currentSeconds * 1000.0).toLong().coerceAtLeast(0L) }
@@ -1162,6 +1186,67 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         playlists = playlists.map { if (it.id == id) it.copy(coverFilename = null) else it }
         savePlaylists()
+    }
+
+    // MARK: - Discord Rich Presence
+
+    fun toggleDiscord() {
+        if (discordEnabled) {
+            discordEnabled = false
+            prefs.edit().putBoolean("discordEnabled", false).apply()
+            discordJob?.cancel()
+            DiscordBridge.signOut(app)
+            discordReady = false
+            discordLastStartMs = 0L
+        } else {
+            discordEnabled = true
+            prefs.edit().putBoolean("discordEnabled", true).apply()
+            DiscordBridge.start(app)
+            discordReady = DiscordBridge.isReady
+            updateDiscordPresence()
+        }
+    }
+
+    private fun discordTick() {
+        DiscordBridge.tick()
+        val ready = DiscordBridge.isReady
+        if (ready != discordReady) {
+            discordReady = ready
+            if (ready) updateDiscordPresence()
+        }
+        // If the song was scrubbed, re-sync the presence timer.
+        if (ready && isPlaying && discordLastStartMs > 0 && System.currentTimeMillis() - discordLastSentAt > 5000) {
+            val expected = (System.currentTimeMillis() - discordLastStartMs) / 1000.0
+            if (kotlin.math.abs(expected - currentTimeMs / 1000.0) > 2) updateDiscordPresence()
+        }
+    }
+
+    private fun updateDiscordPresence() {
+        discordJob?.cancel()
+        if (!discordEnabled || !discordReady) return
+        val track = currentTrack
+        if (track == null || !isPlaying) {
+            DiscordBridge.clear()
+            discordLastStartMs = 0L
+            return
+        }
+        discordJob = viewModelScope.launch {
+            // Let duration/currentTime settle and swallow bursts of updates.
+            delay(400)
+            val art = withContext(Dispatchers.IO) {
+                DiscordArtworkCache.url(app, track.artist, track.album, track.title, track.artwork)
+            }
+            if (!discordEnabled || !isPlaying) return@launch
+            val dur = durationMs
+            if (dur <= 0) return@launch
+            val nowMs = System.currentTimeMillis()
+            val startMs = nowMs - currentTimeMs.coerceAtLeast(0L)
+            val endMs = startMs + dur
+            DiscordBridge.nowPlaying(app, track.title, track.artist, track.album, art, startMs, endMs)
+            discordLastStartMs = startMs
+            discordLastSentAt = nowMs
+            discordLastDurationMs = dur
+        }
     }
 
     // MARK: - Last.fm
