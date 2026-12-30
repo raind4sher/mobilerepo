@@ -16,8 +16,8 @@ import java.net.URLEncoder
 /**
  * Finds and downloads audio for YouTube and SoundCloud links.
  *
- * YouTube: asks the YouTube Android VR player endpoint for the video's audio-only
- * streams and picks the best AAC (m4a) one.
+ * YouTube: asks the YouTube visionOS and iOS producer player endpoints for the
+ * video's audio-only streams and picks the best AAC (m4a) one.
  * SoundCloud: reads the track's public client id, resolves the track, then either
  * takes its direct stream or joins its HLS audio segments into one m4a file.
  */
@@ -83,42 +83,36 @@ object AudioDownloader {
         val client: JSONObject,
     )
 
-    /** YouTube checks some phones with "sign in to confirm you're not a bot", so try a few apps. */
+    /**
+     * YouTube asks Android/iOS app clients for a sign-in token now, and the audio links
+     * they return download as empty files. The visionOS and iOS producer clients do not
+     * need that token, so try them only.
+     */
     private fun ytClients(): List<YtClient> = listOf(
-        YtClient(YT_UA, emptyMap(), JSONObject().apply {
-            put("clientName", "ANDROID_VR")
-            put("clientVersion", "1.62.27")
-            put("androidSdkVersion", 32)
-            put("osName", "Android")
-            put("osVersion", "12")
-            put("deviceMake", "Oculus")
-            put("deviceModel", "Quest 3")
-            put("hl", "en")
-            put("gl", "US")
-        }),
         YtClient(
-            "com.google.ios.youtube/20.49.3 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-            mapOf("X-Youtube-Client-Name" to "5", "X-Youtube-Client-Version" to "20.49.3"),
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            mapOf("X-Youtube-Client-Name" to "101", "X-Youtube-Client-Version" to "1.02"),
             JSONObject().apply {
-                put("clientName", "IOS")
-                put("clientVersion", "20.49.3")
+                put("clientName", "VISIONOS")
+                put("clientVersion", "1.02")
                 put("deviceMake", "Apple")
-                put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone")
-                put("osVersion", "18.1.0.22B83")
+                put("deviceModel", "RealityDevice17,1")
+                put("osName", "visionOS")
+                put("osVersion", "26.5.23O471")
                 put("hl", "en")
                 put("gl", "US")
             },
         ),
         YtClient(
-            "com.google.android.youtube/20.11.38 (Linux; U; Android 15) gzip",
-            mapOf("X-Youtube-Client-Name" to "3", "X-Youtube-Client-Version" to "20.11.38"),
+            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            mapOf("X-Youtube-Client-Name" to "92", "X-Youtube-Client-Version" to "0.147.945"),
             JSONObject().apply {
-                put("clientName", "ANDROID")
-                put("clientVersion", "20.11.38")
-                put("androidSdkVersion", 35)
-                put("osName", "Android")
-                put("osVersion", "15")
+                put("clientName", "IOS_PRODUCER")
+                put("clientVersion", "0.147.945")
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone")
+                put("osVersion", "18.3.2.22D82")
                 put("hl", "en")
                 put("gl", "US")
             },

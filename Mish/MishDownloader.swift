@@ -26,7 +26,7 @@ enum AudioResolveError: LocalizedError {
 }
 
 /// Finds audio for YouTube and SoundCloud links without any extra service.
-/// YouTube: Android VR player response, best AAC (m4a) audio stream.
+/// YouTube: visionOS / iOS producer player response, best AAC (m4a) audio stream.
 /// SoundCloud: public client id + resolve, then direct stream or joined HLS AAC.
 enum MishAudioResolver {
     private static let browserUA =
@@ -126,49 +126,37 @@ enum MishAudioResolver {
         return nil
     }
 
-    /// YouTube checks some phones with "sign in to confirm you're not a bot", so try a few apps.
+    /// YouTube asks Android/iOS app clients for a sign-in token now, and the audio links
+    /// they return download as empty files. The visionOS and iOS producer clients do not
+    /// need that token, so try them only.
     private static let ytClients: [(client: [String: Any], userAgent: String, headers: [String: String])] = [
         (
             [
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.62.27",
-                "androidSdkVersion": 32,
-                "osName": "Android",
-                "osVersion": "12",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
                 "hl": "en",
                 "gl": "US",
             ],
-            ytUA,
-            [:]
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            ["X-Youtube-Client-Name": "101", "X-Youtube-Client-Version": "1.02"]
         ),
         (
             [
-                "clientName": "IOS",
-                "clientVersion": "20.49.3",
+                "clientName": "IOS_PRODUCER",
+                "clientVersion": "0.147.945",
                 "deviceMake": "Apple",
                 "deviceModel": "iPhone16,2",
                 "osName": "iPhone",
-                "osVersion": "18.1.0.22B83",
+                "osVersion": "18.3.2.22D82",
                 "hl": "en",
                 "gl": "US",
             ],
-            "com.google.ios.youtube/20.49.3 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-            ["X-Youtube-Client-Name": "5", "X-Youtube-Client-Version": "20.49.3"]
-        ),
-        (
-            [
-                "clientName": "ANDROID",
-                "clientVersion": "20.11.38",
-                "androidSdkVersion": 35,
-                "osName": "Android",
-                "osVersion": "15",
-                "hl": "en",
-                "gl": "US",
-            ],
-            "com.google.android.youtube/20.11.38 (Linux; U; Android 15) gzip",
-            ["X-Youtube-Client-Name": "3", "X-Youtube-Client-Version": "20.11.38"]
+            "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            ["X-Youtube-Client-Name": "92", "X-Youtube-Client-Version": "0.147.945"]
         ),
     ]
 
