@@ -22,49 +22,51 @@ struct MishLaunchFlow: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(red: 0.03, green: 0.03, blue: 0.04)
-                .ignoresSafeArea()
+        BatteryLockGate {
+            ZStack {
+                Color(red: 0.03, green: 0.03, blue: 0.04)
+                    .ignoresSafeArea()
 
-            switch stage {
-            case .intro:
-                MishLogoIntro {
-                    withAnimation(.easeInOut(duration: 0.8)) {
-                        stage = settings.setupComplete ? stageAfterSetup : .setup
+                switch stage {
+                case .intro:
+                    MishLogoIntro {
+                        withAnimation(.easeInOut(duration: 0.8)) {
+                            stage = settings.setupComplete ? stageAfterSetup : .setup
+                        }
                     }
-                }
-                .transition(.opacity)
+                    .transition(.opacity)
 
-            case .setup:
-                MishSetupWizard {
-                    withAnimation(.easeInOut(duration: 0.8)) {
-                        stage = stageAfterSetup
+                case .setup:
+                    MishSetupWizard {
+                        withAnimation(.easeInOut(duration: 0.8)) {
+                            stage = stageAfterSetup
+                        }
                     }
-                }
-                .environmentObject(player)
-                .environmentObject(settings)
-                .transition(.opacity)
-
-            case .mishID:
-                MishIDSignUpView {
-                    withAnimation(.easeInOut(duration: 0.8)) {
-                        stage = .main
-                    }
-                }
-                .environmentObject(profile)
-                .environmentObject(settings)
-                .transition(.opacity)
-
-            case .main:
-                ContentView()
                     .environmentObject(player)
                     .environmentObject(settings)
-                    .environmentObject(themeStore)
-                    .environmentObject(profile)
                     .transition(.opacity)
+
+                case .mishID:
+                    MishIDSignUpView {
+                        withAnimation(.easeInOut(duration: 0.8)) {
+                            stage = .main
+                        }
+                    }
+                    .environmentObject(profile)
+                    .environmentObject(settings)
+                    .transition(.opacity)
+
+                case .main:
+                    ContentView()
+                        .environmentObject(player)
+                        .environmentObject(settings)
+                        .environmentObject(themeStore)
+                        .environmentObject(profile)
+                        .transition(.opacity)
+                }
             }
+            .preferredColorScheme(.dark)
         }
-        .preferredColorScheme(.dark)
     }
 }
 
