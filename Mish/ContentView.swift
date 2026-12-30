@@ -249,6 +249,8 @@ struct ContentView: View {
     @AppStorage("mishAlbumBlurRadius")
     private var albumBlurRadius = 55.0
     @StateObject private var lyricsModel = LyricsModel()
+    @StateObject private var downloadCenter = DownloadCenter()
+    @State private var showDownloader = false
     @EnvironmentObject private var settings: MishSettings
     @EnvironmentObject private var themeStore: MishThemeStore
     @State private var showAppearanceSettings = false
@@ -262,6 +264,8 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
 @State private var lastSentAt = Date.distantPast
 @State private var lastSentStartMs: UInt64 = 0
 @State private var presenceTask: Task<Void, Never>?
+@State private var discordArtTrackId: String?
+@State private var discordArtURL: String?
 
     private var isDoItTrack: Bool {
         guard specialArtistModesEnabled,
@@ -489,6 +493,10 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             MishThemeEditorView()
                 .environmentObject(themeStore)
         }
+        .sheet(isPresented: $showDownloader) {
+            DownloadView(center: downloadCenter)
+                .environmentObject(player)
+        }
         .task(id: player.currentTrack?.url) {
             guard let track = player.currentTrack else {
                 lyricsModel.clear()
@@ -537,32 +545,46 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             return
         }
     
+        let trackKey = track.url.absoluteString
+        let haveArt = discordArtTrackId == trackKey
+        // Send right away so Discord shows the song even while the cover uploads.
+        sendPresence(track, art: haveArt ? discordArtURL : nil)
+        if haveArt { return }
+    
         presenceTask = Task {
             // let duration/currentTime settle, and swallow bursts of updates
             try? await Task.sleep(nanoseconds: 400_000_000)
             if Task.isCancelled { return }
     
             let art = await DiscordArtworkCache.shared.url(
-                artist: track.artist, album: track.album, 
+                artist: track.artist, album: track.album,
                 title: track.title, artwork: track.artwork)
             if Task.isCancelled { return }
-    
             await MainActor.run {
-                guard player.isPlaying, player.duration > 0 else { return }
-                let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
-                let startMs = nowMs - UInt64(max(0, player.currentTime) * 1000)
-                let endMs = startMs + UInt64(player.duration * 1000)
-    
-                DiscordBridge.nowPlaying(track.title,
-                                         artist: track.artist,
-                                         album: track.album,
-                                         artworkURL: art,
-                                         startMs: startMs,
-                                         endMs: endMs)
-                lastSentStartMs = startMs
-                lastSentAt = Date()
+                if player.currentTrack?.url == track.url {
+                    discordArtTrackId = trackKey
+                    discordArtURL = art
+                }
+                guard player.currentTrack?.url == track.url, player.isPlaying else { return }
+                sendPresence(track, art: art)
             }
         }
+    }
+    
+    private func sendPresence(_ track: Track, art: String?) {
+        guard player.isPlaying, player.duration > 0 else { return }
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let startMs = nowMs - UInt64(max(0, player.currentTime) * 1000)
+        let endMs = startMs + UInt64(player.duration * 1000)
+    
+        DiscordBridge.nowPlaying(track.title,
+                                 artist: track.artist,
+                                 album: track.album,
+                                 artworkURL: art,
+                                 startMs: startMs,
+                                 endMs: endMs)
+        lastSentStartMs = startMs
+        lastSentAt = Date()
     }
     
     // call every tick: if you scrubbed the seek bar, re-sync the timer
@@ -585,6 +607,11 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 Button("Add music files…") {
                     importFolder = false
                     showImporter = true
+                }
+                Button {
+                    showDownloader = true
+                } label: {
+                    Label("Download audio…", systemImage: "arrow.down.circle")
                 }
                 Button {
                     showAppearanceSettings = true

@@ -35,6 +35,18 @@ enum class BackgroundMotion(val title: String, val subtitle: String) {
     PARALLAX("Tilt parallax", "The background responds to device movement");
 }
 
+enum class DownloadState { WAITING, RESOLVING, DOWNLOADING, DONE, FAILED }
+
+data class DownloadItem(
+    val id: String,
+    val link: String,
+    val title: String = "",
+    val artist: String = "",
+    val state: DownloadState = DownloadState.WAITING,
+    val progress: Float = 0f,
+    val error: String? = null,
+)
+
 data class Track(
     val id: String,
     val uri: String,

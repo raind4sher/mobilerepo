@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 
 struct SupporterItem: View {
     let title: String
@@ -27,6 +28,9 @@ struct AboutView: View {
 
     @State private var taps = 0
     @State private var secret = false
+    @State private var discordStatus = DiscordBridge.statusText()
+    @State private var discordLog = DiscordBridge.logText()
+    private let debugTick = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     @Environment(\.dismiss) var dismiss
 
     var body: some View {
@@ -87,6 +91,24 @@ struct AboutView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(.white)
                         .multilineTextAlignment(.center)
+
+                    VStack(spacing: 4) {
+                        Text("Discord: \(discordStatus)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.7))
+                        if !discordLog.isEmpty {
+                            Text(discordLog)
+                                .font(.system(size: 9))
+                                .foregroundColor(.white.opacity(0.4))
+                                .multilineTextAlignment(.center)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(.top, 12)
+                    .onReceive(debugTick) { _ in
+                        discordStatus = DiscordBridge.statusText()
+                        discordLog = DiscordBridge.logText()
+                    }
 
                     // Secret Supporters Section
                     if secret {

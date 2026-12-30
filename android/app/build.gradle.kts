@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Optional Discord Social SDK (Rich Presence): android/app/libs/discord_partner_sdk.aar
+val discordAar = file("libs/discord_partner_sdk.aar")
+val hasDiscord = discordAar.exists()
+
 android {
     namespace = "dev.mish.player"
     compileSdk = 35
@@ -12,8 +16,15 @@ android {
         applicationId = "dev.mish.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.6.8-android"
+        versionCode = 19
+        versionName = "0.6.14-android"
+    }
+
+    sourceSets {
+        getByName("main") {
+            // Real Discord RPC transport when the AAR is there, no-op stub when it is missing.
+            java.srcDir(if (hasDiscord) "src/discord/java" else "src/nodiscord/java")
+        }
     }
 
     signingConfigs {
@@ -69,4 +80,9 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.0")
     implementation("androidx.media3:media3-common:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // When the AAR is missing the build still works and Discord presence stays off.
+    if (hasDiscord) {
+        implementation(files(discordAar))
+    }
 }

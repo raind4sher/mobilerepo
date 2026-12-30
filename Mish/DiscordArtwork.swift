@@ -4,7 +4,7 @@ import CryptoKit
 actor DiscordArtworkCache {
     static let shared = DiscordArtworkCache()
 
-    // true = temporary litterbox links, false = permanent catbox.moe links
+    // true = temporary litterbox links, false = permanent links
     private let useLitterbox = false
     private let litterboxTime = "72h"
     private let linkLifetime: TimeInterval = 70 * 3600
@@ -34,9 +34,64 @@ actor DiscordArtworkCache {
 
     // MARK: upload
     private func upload(_ jpeg: Data) async -> String? {
-        let endpoint = useLitterbox
-            ? "https://litterbox.catbox.moe/resources/internals/api.php"
-            : "https://catbox.moe/user/api.php"
+        // catbox first; it rejects uploads from some networks now, so try other hosts too
+        if let url = await uploadCatbox(jpeg) { return url }
+        if let url = await uploadPomf(jpeg) { return url }
+        if let url = await uploadEnvs(jpeg) { return url }
+        return nil
+    }
+
+    private func uploadCatbox(_ jpeg: Data) async -> String? {
+        if useLitterbox {
+            guard let url = await multipart(
+                endpoint: "https://litterbox.catbox.moe/resources/internals/api.php",
+                fields: [("reqtype", "fileupload"), ("time", litterboxTime)],
+                fileField: "fileToUpload",
+                jpeg: jpeg
+            ) else { return nil }
+            return url.hasPrefix("https://") ? url : nil
+        }
+        guard let reply = await multipart(
+            endpoint: "https://catbox.moe/user/api.php",
+            fields: [("reqtype", "fileupload")],
+            fileField: "fileToUpload",
+            jpeg: jpeg
+        ) else { return nil }
+        return reply.hasPrefix("https://") ? reply : nil
+    }
+
+    private func uploadPomf(_ jpeg: Data) async -> String? {
+        guard let reply = await multipart(
+            endpoint: "https://pomf2.lain.la/upload.php",
+            fields: [],
+            fileField: "files[]",
+            jpeg: jpeg
+        ) else { return nil }
+        guard let data = reply.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let files = json["files"] as? [[String: Any]],
+              let url = files.first?["url"] as? String,
+              url.hasPrefix("https://") else { return nil }
+        return url
+    }
+
+    private func uploadEnvs(_ jpeg: Data) async -> String? {
+        guard let reply = await multipart(
+            endpoint: "https://envs.sh",
+            fields: [],
+            fileField: "file",
+            jpeg: jpeg
+        ) else { return nil }
+        guard reply.hasPrefix("https://"), !reply.contains(" ") else { return nil }
+        return reply
+    }
+
+    private func multipart(
+        endpoint: String,
+        fields: [(String, String)],
+        fileField: String,
+        jpeg: Data
+    ) async -> String? {
         guard let url = URL(string: endpoint) else { return nil }
 
         let boundary = "mish-\(UUID().uuidString)"
@@ -44,22 +99,20 @@ actor DiscordArtworkCache {
         func field(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        field("reqtype", "fileupload")
-        if useLitterbox { field("time", litterboxTime) }
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"fileToUpload\"; filename=\"cover.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
+        for (name, value) in fields { field(name, value) }
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(fileField)\"; filename=\"cover.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
         body.append(jpeg)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 20
+        req.timeoutInterval = 15
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         guard let (data, resp) = try? await URLSession.shared.upload(for: req, from: body),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let reply = String(data: data, encoding: .utf8)?
-                  .trimmingCharacters(in: .whitespacesAndNewlines),
-              reply.hasPrefix("https://") else { return nil }
+                  .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         return reply
     }
 

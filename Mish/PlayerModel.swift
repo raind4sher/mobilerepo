@@ -170,7 +170,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func configureAudioSession() {
     let session = AVAudioSession.sharedInstance()
     do {
-        // yea no options boi
+        // no mixWithOthers option, so mish takes over the audio session
         try session.setCategory(
             .playback, 
             mode: .default, 
@@ -238,6 +238,11 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             roots.append(url)
         }
         UserDefaults.standard.set(bookmarkDatas, forKey: bookmarksKey)
+        scan()
+    }
+
+    /// Re-scans the library after new files are saved (for example downloads).
+    func rescanLibrary() {
         scan()
     }
 
