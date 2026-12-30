@@ -77,41 +77,56 @@ object AudioDownloader {
         return null
     }
 
-    private fun resolveYouTube(link: String): ResolvedAudio {
-        val id = youtubeId(link) ?: throw ResolveException("That YouTube link has no video id.")
-        val body = JSONObject().apply {
-            put("videoId", id)
-            put("context", JSONObject().apply {
-                put("client", JSONObject().apply {
-                    put("clientName", "ANDROID_VR")
-                    put("clientVersion", "1.62.27")
-                    put("androidSdkVersion", 32)
-                    put("osName", "Android")
-                    put("osVersion", "12")
-                    put("deviceMake", "Oculus")
-                    put("deviceModel", "Quest 3")
-                    put("hl", "en")
-                    put("gl", "US")
-                })
-            })
-        }.toString()
-        val text = httpText(
-            YT_URL,
-            method = "POST",
-            body = body,
-            headers = mapOf("Content-Type" to "application/json", "User-Agent" to YT_UA),
-        )
-        val json = runCatching { JSONObject(text.text) }.getOrElse {
-            throw ResolveException("YouTube returned an unexpected response.")
-        }
-        val status = json.optJSONObject("playabilityStatus")?.optString("status") ?: ""
-        if (status != "OK") {
-            val reason = json.optJSONObject("playabilityStatus")?.optString("reason")?.trim().orEmpty()
-            throw ResolveException(reason.ifEmpty { "YouTube will not play this video." })
-        }
-        val details = json.optJSONObject("videoDetails")
-        val formats = json.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
-        if (formats == null) throw ResolveException("No downloadable audio for this video.")
+    private class YtClient(
+        val userAgent: String,
+        val headers: Map<String, String>,
+        val client: JSONObject,
+    )
+
+    /** YouTube checks some phones with "sign in to confirm you're not a bot", so try a few apps. */
+    private fun ytClients(): List<YtClient> = listOf(
+        YtClient(YT_UA, emptyMap(), JSONObject().apply {
+            put("clientName", "ANDROID_VR")
+            put("clientVersion", "1.62.27")
+            put("androidSdkVersion", 32)
+            put("osName", "Android")
+            put("osVersion", "12")
+            put("deviceMake", "Oculus")
+            put("deviceModel", "Quest 3")
+            put("hl", "en")
+            put("gl", "US")
+        }),
+        YtClient(
+            "com.google.ios.youtube/20.49.3 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+            mapOf("X-Youtube-Client-Name" to "5", "X-Youtube-Client-Version" to "20.49.3"),
+            JSONObject().apply {
+                put("clientName", "IOS")
+                put("clientVersion", "20.49.3")
+                put("deviceMake", "Apple")
+                put("deviceModel", "iPhone16,2")
+                put("osName", "iPhone")
+                put("osVersion", "18.1.0.22B83")
+                put("hl", "en")
+                put("gl", "US")
+            },
+        ),
+        YtClient(
+            "com.google.android.youtube/20.11.38 (Linux; U; Android 15) gzip",
+            mapOf("X-Youtube-Client-Name" to "3", "X-Youtube-Client-Version" to "20.11.38"),
+            JSONObject().apply {
+                put("clientName", "ANDROID")
+                put("clientVersion", "20.11.38")
+                put("androidSdkVersion", 35)
+                put("osName", "Android")
+                put("osVersion", "15")
+                put("hl", "en")
+                put("gl", "US")
+            },
+        ),
+    )
+
+    private fun bestAudioUrl(json: JSONObject): String? {
+        val formats = json.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return null
         var bestUrl: String? = null
         var bestBitrate = -1L
         for (i in 0 until formats.length()) {
@@ -126,7 +141,51 @@ object AudioDownloader {
                 bestUrl = url
             }
         }
-        val stream = bestUrl ?: throw ResolveException("No downloadable audio for this video.")
+        return bestUrl
+    }
+
+    private fun resolveYouTube(link: String): ResolvedAudio {
+        val id = youtubeId(link) ?: throw ResolveException("That YouTube link has no video id.")
+        var chosen: JSONObject? = null
+        var lastReason: String? = null
+        for (client in ytClients()) {
+            val body = JSONObject().apply {
+                put("videoId", id)
+                put("context", JSONObject().apply { put("client", client.client) })
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }.toString()
+            val headers = mapOf("Content-Type" to "application/json", "User-Agent" to client.userAgent) + client.headers
+            val text = runCatching {
+                httpText(YT_URL, method = "POST", body = body, headers = headers)
+            }.getOrNull() ?: continue
+            val json = runCatching { JSONObject(text.text) }.getOrNull() ?: continue
+            val status = json.optJSONObject("playabilityStatus")?.optString("status") ?: ""
+            if (status == "OK") {
+                if (bestAudioUrl(json) != null) {
+                    chosen = json
+                    break
+                }
+                lastReason = "No downloadable audio for this video."
+            } else {
+                val reason = json.optJSONObject("playabilityStatus")?.optString("reason")?.trim().orEmpty()
+                if (reason.isNotEmpty()) lastReason = reason
+            }
+        }
+        val json = chosen ?: run {
+            val reason = lastReason.orEmpty()
+            val lower = reason.lowercase()
+            throw ResolveException(
+                when {
+                    lower.contains("sign in") || lower.contains("bot") ->
+                        "YouTube wants a sign-in check for this phone right now. Try again in a bit, or use another link."
+                    reason.isNotEmpty() -> reason
+                    else -> "YouTube will not play this video."
+                }
+            )
+        }
+        val stream = bestAudioUrl(json) ?: throw ResolveException("No downloadable audio for this video.")
+        val details = json.optJSONObject("videoDetails")
 
         val title = details?.optString("title")?.trim().orEmpty().ifEmpty { "YouTube audio" }
         val artist = details?.optString("author")?.trim().orEmpty().ifEmpty { "Unknown Artist" }
@@ -188,52 +247,86 @@ object AudioDownloader {
             ?: soundCloudArtwork(json.optJSONObject("user")?.optString("artwork_url").orEmpty())
 
         val transcodings = json.optJSONObject("media")?.optJSONArray("transcodings") ?: JSONArray()
-        var progressive: JSONObject? = null
-        var hlsAac: JSONObject? = null
-        var hlsAacSq = false
+        val progressive = mutableListOf<JSONObject>()
+        val hlsSq = mutableListOf<JSONObject>()
+        val hlsLq = mutableListOf<JSONObject>()
+        val hlsOther = mutableListOf<JSONObject>()
+        var encrypted = false
         for (i in 0 until transcodings.length()) {
             val t = transcodings.optJSONObject(i) ?: continue
             val format = t.optJSONObject("format") ?: continue
             val protocol = format.optString("protocol")
             val mime = format.optString("mime_type")
-            if (protocol == "progressive" && progressive == null) progressive = t
-            if (protocol == "hls" && mime.startsWith("audio/mp4")) {
-                val sq = t.optString("quality") == "sq"
-                if (hlsAac == null || (sq && !hlsAacSq)) {
-                    hlsAac = t
-                    hlsAacSq = sq
-                }
+            if (protocol.contains("encrypted")) {
+                encrypted = true
+                continue
+            }
+            when {
+                protocol == "progressive" -> progressive += t
+                protocol == "hls" && mime.startsWith("audio/mp4") ->
+                    if (t.optString("quality") == "sq") hlsSq += t else hlsLq += t
+                protocol == "hls" && (mime.contains("mpeg") || mime.contains("mp3")) -> hlsOther += t
             }
         }
-        val chosen = progressive ?: hlsAac
-            ?: throw ResolveException("SoundCloud did not return a playable stream.")
-        val chosenFormat = chosen.optJSONObject("format")
+        val candidates = progressive + hlsSq + hlsLq + hlsOther
+        if (candidates.isEmpty()) {
+            val policy = json.optString("policy")
+            throw ResolveException(
+                when {
+                    encrypted -> "This SoundCloud track is protected and cannot be downloaded."
+                    policy == "BLOCK" || policy == "SNIP" ->
+                        "This SoundCloud track is blocked or not available to download in your region."
+                    else -> "This SoundCloud track has no downloadable audio."
+                }
+            )
+        }
+        val trackAuth = json.optString("track_authorization").takeIf { it.isNotBlank() }
+        var chosen: JSONObject? = null
+        var streamUrl: String? = null
+        for (candidate in candidates) {
+            val raw = candidate.optString("url")
+            if (raw.isBlank()) continue
+            val sep = if (raw.contains("?")) "&" else "?"
+            var infoUrl = raw + sep + "client_id=" + cid
+            if (trackAuth != null) infoUrl += "&track_authorization=" + URLEncoder.encode(trackAuth, "UTF-8")
+            val info = runCatching {
+                JSONObject(httpText(infoUrl, headers = mapOf("User-Agent" to BROWSER_UA)).text)
+            }.getOrNull() ?: continue
+            val url = info.optString("url")
+            if (url.isNotBlank()) {
+                chosen = candidate
+                streamUrl = url
+                break
+            }
+        }
+        val chosenTranscoding = chosen
+            ?: throw ResolveException("This SoundCloud track cannot be streamed right now. Try another track.")
+        val finalStreamUrl = streamUrl!!
+        val chosenFormat = chosenTranscoding.optJSONObject("format")
         val protocol = chosenFormat?.optString("protocol") ?: ""
         val mime = chosenFormat?.optString("mime_type") ?: ""
         val ext = if (mime.contains("mpeg") || mime.contains("mp3")) "mp3" else "m4a"
-        val streamInfoUrl = chosen.optString("url") + "?client_id=" + cid
-        val streamInfo = runCatching {
-            JSONObject(httpText(streamInfoUrl, headers = mapOf("User-Agent" to BROWSER_UA)).text)
-        }.getOrElse { throw ResolveException("SoundCloud did not return a playable stream.") }
-        val streamUrl = streamInfo.optString("url")
-        if (streamUrl.isBlank()) throw ResolveException("SoundCloud did not return a playable stream.")
 
         if (protocol == "progressive") {
             return ResolvedAudio(
                 title = title, artist = artist, album = "SoundCloud", durationMs = durationMs,
-                artworkUrl = artwork, extension = ext, streamUrl = streamUrl,
+                artworkUrl = artwork, extension = ext, streamUrl = finalStreamUrl,
             )
         }
 
-        val playlist = httpText(streamUrl, headers = mapOf("User-Agent" to BROWSER_UA)).text
-        val base = URL(streamUrl)
+        val playlist = runCatching {
+            httpText(finalStreamUrl, headers = mapOf("User-Agent" to BROWSER_UA)).text
+        }.getOrElse { throw ResolveException("This SoundCloud track cannot be streamed right now. Try another track.") }
+        val base = URL(finalStreamUrl)
         fun absolute(value: String): String = URL(base, value).toString()
         val init = Regex("""#EXT-X-MAP:URI="([^"]+)"""").find(playlist)?.groupValues?.get(1)?.let { absolute(it) }
         val segments = playlist.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .map { absolute(it) }
-        if (segments.isEmpty()) throw ResolveException("SoundCloud did not return a playable stream.")
+        if (segments.isEmpty()) {
+            throw ResolveException("This SoundCloud track cannot be streamed right now. Try another track.")
+        }
         return ResolvedAudio(
             title = title, artist = artist, album = "SoundCloud", durationMs = durationMs,
             artworkUrl = artwork, extension = ext, hlsInitUrl = init, hlsSegments = segments,

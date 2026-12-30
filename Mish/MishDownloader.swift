@@ -126,40 +126,53 @@ enum MishAudioResolver {
         return nil
     }
 
-    private static func resolveYouTube(_ url: URL) async throws -> ResolvedAudio {
-        guard let id = youtubeID(url) else {
-            throw AudioResolveError.message("That YouTube link has no video id.")
-        }
-        let payload: [String: Any] = [
-            "videoId": id,
-            "context": [
-                "client": [
-                    "clientName": "ANDROID_VR",
-                    "clientVersion": "1.62.27",
-                    "androidSdkVersion": 32,
-                    "osName": "Android",
-                    "osVersion": "12",
-                    "deviceMake": "Oculus",
-                    "deviceModel": "Quest 3",
-                    "hl": "en",
-                    "gl": "US",
-                ],
+    /// YouTube checks some phones with "sign in to confirm you're not a bot", so try a few apps.
+    private static let ytClients: [(client: [String: Any], userAgent: String, headers: [String: String])] = [
+        (
+            [
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.62.27",
+                "androidSdkVersion": 32,
+                "osName": "Android",
+                "osVersion": "12",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "hl": "en",
+                "gl": "US",
             ],
-        ]
-        let body = try JSONSerialization.data(withJSONObject: payload)
-        let endpoint = URL(string: "https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w")!
-        let (data, _) = try await fetchData(endpoint, method: "POST", body: body,
-                                            headers: ["Content-Type": "application/json", "User-Agent": ytUA])
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AudioResolveError.message("YouTube returned an unexpected response.")
-        }
-        let status = (json["playabilityStatus"] as? [String: Any])?["status"] as? String ?? ""
-        if status != "OK" {
-            let reason = ((json["playabilityStatus"] as? [String: Any])?["reason"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw AudioResolveError.message((reason?.isEmpty == false) ? reason! : "YouTube will not play this video.")
-        }
-        let details = json["videoDetails"] as? [String: Any]
+            ytUA,
+            [:]
+        ),
+        (
+            [
+                "clientName": "IOS",
+                "clientVersion": "20.49.3",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iPhone",
+                "osVersion": "18.1.0.22B83",
+                "hl": "en",
+                "gl": "US",
+            ],
+            "com.google.ios.youtube/20.49.3 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+            ["X-Youtube-Client-Name": "5", "X-Youtube-Client-Version": "20.49.3"]
+        ),
+        (
+            [
+                "clientName": "ANDROID",
+                "clientVersion": "20.11.38",
+                "androidSdkVersion": 35,
+                "osName": "Android",
+                "osVersion": "15",
+                "hl": "en",
+                "gl": "US",
+            ],
+            "com.google.android.youtube/20.11.38 (Linux; U; Android 15) gzip",
+            ["X-Youtube-Client-Name": "3", "X-Youtube-Client-Version": "20.11.38"]
+        ),
+    ]
+
+    private static func bestAudioURL(_ json: [String: Any]) -> String? {
         let formats = (json["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? []
         var bestURL: String?
         var bestBitrate = -1.0
@@ -173,9 +186,51 @@ enum MishAudioResolver {
                 bestURL = stream
             }
         }
-        guard let streamString = bestURL, let streamURL = URL(string: streamString) else {
-            throw AudioResolveError.message("No downloadable audio for this video.")
+        return bestURL
+    }
+
+    private static func resolveYouTube(_ url: URL) async throws -> ResolvedAudio {
+        guard let id = youtubeID(url) else {
+            throw AudioResolveError.message("That YouTube link has no video id.")
         }
+        let endpoint = URL(string: "https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w")!
+        var chosenJSON: [String: Any]?
+        var lastReason: String?
+        for client in ytClients {
+            let payload: [String: Any] = [
+                "videoId": id,
+                "context": ["client": client.client],
+                "contentCheckOk": true,
+                "racyCheckOk": true,
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else { continue }
+            var headers = ["Content-Type": "application/json", "User-Agent": client.userAgent]
+            for (key, value) in client.headers { headers[key] = value }
+            guard let (data, _) = try? await fetchData(endpoint, method: "POST", body: body, headers: headers),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            let status = (json["playabilityStatus"] as? [String: Any])?["status"] as? String ?? ""
+            if status == "OK" {
+                if bestAudioURL(json) != nil {
+                    chosenJSON = json
+                    break
+                }
+                lastReason = "No downloadable audio for this video."
+            } else {
+                let reason = (((json["playabilityStatus"] as? [String: Any])?["reason"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !reason.isEmpty { lastReason = reason }
+            }
+        }
+        guard let json = chosenJSON, let streamString = bestAudioURL(json),
+              let streamURL = URL(string: streamString) else {
+            let reason = lastReason ?? ""
+            let lower = reason.lowercased()
+            if lower.contains("sign in") || lower.contains("bot") {
+                throw AudioResolveError.message("YouTube wants a sign-in check for this phone right now. Try again in a bit, or use another link.")
+            }
+            throw AudioResolveError.message(reason.isEmpty ? "YouTube will not play this video." : reason)
+        }
+        let details = json["videoDetails"] as? [String: Any]
         let rawTitle = (details?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawArtist = (details?["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let length = (details?["lengthSeconds"] as? String).flatMap { Double($0) } ?? 0
@@ -254,68 +309,92 @@ enum MishAudioResolver {
         let art = soundCloudArtwork(json["artwork_url"] as? String)
             ?? soundCloudArtwork((json["user"] as? [String: Any])?["artwork_url"] as? String)
         let transcodings = ((json["media"] as? [String: Any])?["transcodings"] as? [[String: Any]]) ?? []
-        var progressive: [String: Any]?
-        var hlsAAC: [String: Any]?
-        var hlsAACSq = false
+        var progressive: [[String: Any]] = []
+        var hlsSq: [[String: Any]] = []
+        var hlsLq: [[String: Any]] = []
+        var hlsOther: [[String: Any]] = []
+        var encrypted = false
         for item in transcodings {
             guard let format = item["format"] as? [String: Any] else { continue }
             let proto = format["protocol"] as? String ?? ""
             let mime = format["mime_type"] as? String ?? ""
-            if proto == "progressive" && progressive == nil { progressive = item }
-            if proto == "hls" && mime.hasPrefix("audio/mp4") {
-                let sq = (item["quality"] as? String) == "sq"
-                if hlsAAC == nil || (sq && !hlsAACSq) {
-                    hlsAAC = item
-                    hlsAACSq = sq
-                }
+            if proto.contains("encrypted") {
+                encrypted = true
+                continue
+            }
+            if proto == "progressive" {
+                progressive.append(item)
+            } else if proto == "hls" && mime.hasPrefix("audio/mp4") {
+                if (item["quality"] as? String) == "sq" { hlsSq.append(item) } else { hlsLq.append(item) }
+            } else if proto == "hls" && (mime.contains("mpeg") || mime.contains("mp3")) {
+                hlsOther.append(item)
             }
         }
-        guard let chosen = progressive ?? hlsAAC, let rawURL = chosen["url"] as? String,
-              var streamComps = URLComponents(string: rawURL) else {
-            throw AudioResolveError.message("SoundCloud did not return a playable stream.")
+        let candidates = progressive + hlsSq + hlsLq + hlsOther
+        if candidates.isEmpty {
+            let policy = json["policy"] as? String ?? ""
+            if encrypted {
+                throw AudioResolveError.message("This SoundCloud track is protected and cannot be downloaded.")
+            }
+            if policy == "BLOCK" || policy == "SNIP" {
+                throw AudioResolveError.message("This SoundCloud track is blocked or not available to download in your region.")
+            }
+            throw AudioResolveError.message("This SoundCloud track has no downloadable audio.")
         }
-        streamComps.queryItems = [URLQueryItem(name: "client_id", value: cid)]
-        guard let streamInfoURL = streamComps.url else {
-            throw AudioResolveError.message("SoundCloud did not return a playable stream.")
+        let trackAuth = json["track_authorization"] as? String
+        var chosen: [String: Any]?
+        var streamURL: URL?
+        for item in candidates {
+            guard let raw = item["url"] as? String, var comps = URLComponents(string: raw) else { continue }
+            var items = [URLQueryItem(name: "client_id", value: cid)]
+            if let auth = trackAuth, !auth.isEmpty {
+                items.append(URLQueryItem(name: "track_authorization", value: auth))
+            }
+            comps.queryItems = items
+            guard let infoURL = comps.url,
+                  let (infoData, _) = try? await fetchData(infoURL),
+                  let info = try? JSONSerialization.jsonObject(with: infoData) as? [String: Any],
+                  let streamString = info["url"] as? String,
+                  let url = URL(string: streamString) else { continue }
+            chosen = item
+            streamURL = url
+            break
         }
-        let streamData: Data
-        do {
-            (streamData, _) = try await fetchData(streamInfoURL)
-        } catch {
-            throw AudioResolveError.message("SoundCloud did not return a playable stream.")
+        guard let chosenItem = chosen, let finalStreamURL = streamURL else {
+            throw AudioResolveError.message("This SoundCloud track cannot be streamed right now. Try another track.")
         }
-        guard let streamJSON = try? JSONSerialization.jsonObject(with: streamData) as? [String: Any],
-              let streamString = streamJSON["url"] as? String,
-              let streamURL = URL(string: streamString) else {
-            throw AudioResolveError.message("SoundCloud did not return a playable stream.")
-        }
-        let chosenFormat = chosen["format"] as? [String: Any]
+        let chosenFormat = chosenItem["format"] as? [String: Any]
         let protocolKind = chosenFormat?["protocol"] as? String ?? ""
         let mime = chosenFormat?["mime_type"] as? String ?? ""
         let ext = (mime.contains("mpeg") || mime.contains("mp3")) ? "mp3" : "m4a"
         if protocolKind == "progressive" {
             return ResolvedAudio(
                 title: title, artist: artist, album: "SoundCloud", durationMs: duration,
-                artworkURL: art, fileExtension: ext, streamURL: streamURL,
+                artworkURL: art, fileExtension: ext, streamURL: finalStreamURL,
                 hlsInitURL: nil, hlsSegmentURLs: []
             )
         }
-        let (playlistData, _) = try await fetchData(streamURL)
+        let playlistData: Data
+        do {
+            (playlistData, _) = try await fetchData(finalStreamURL)
+        } catch {
+            throw AudioResolveError.message("This SoundCloud track cannot be streamed right now. Try another track.")
+        }
         let playlist = String(data: playlistData, encoding: .utf8) ?? ""
         var initURL: URL?
         if let initString = firstMatch(in: playlist, pattern: "#EXT-X-MAP:URI=\"([^\"]+)\"") {
-            initURL = URL(string: initString, relativeTo: streamURL)?.absoluteURL
+            initURL = URL(string: initString, relativeTo: finalStreamURL)?.absoluteURL
         }
         var segments: [URL] = []
         for line in playlist.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             let lineText = line.trimmingCharacters(in: .whitespaces)
             if lineText.isEmpty || lineText.hasPrefix("#") { continue }
-            if let segment = URL(string: lineText, relativeTo: streamURL)?.absoluteURL {
+            if let segment = URL(string: lineText, relativeTo: finalStreamURL)?.absoluteURL {
                 segments.append(segment)
             }
         }
         guard !segments.isEmpty else {
-            throw AudioResolveError.message("SoundCloud did not return a playable stream.")
+            throw AudioResolveError.message("This SoundCloud track cannot be streamed right now. Try another track.")
         }
         return ResolvedAudio(
             title: title, artist: artist, album: "SoundCloud", durationMs: duration,
