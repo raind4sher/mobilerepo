@@ -251,13 +251,8 @@ enum MishAudioResolver {
             .trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown Artist"
         let duration = (json["duration"] as? Double)
             ?? Double(json["duration"] as? Int ?? 0)
-        var artwork = json["artwork_url"] as? String
-        if artwork == nil || artwork?.isEmpty == true {
-            artwork = (json["user"] as? [String: Any])?["artwork_url"] as? String
-        }
-        let art = artwork?
-            .replacingOccurrences(of: "-large", with: "-t500")
-            .replacingOccurrences(of: "-badge", with: "-t500")
+        let art = soundCloudArtwork(json["artwork_url"] as? String)
+            ?? soundCloudArtwork((json["user"] as? [String: Any])?["artwork_url"] as? String)
         let transcodings = ((json["media"] as? [String: Any])?["transcodings"] as? [[String: Any]]) ?? []
         var progressive: [String: Any]?
         var hlsAAC: [String: Any]?
@@ -330,6 +325,16 @@ enum MishAudioResolver {
     }
 }
 
+/// SoundCloud serves 500x500 art at -t500x500; -t500 gives a 404.
+private static func soundCloudArtwork(_ raw: String?) -> String? {
+    guard let raw = raw, raw.hasPrefix("http") else { return nil }
+    guard let regex = try? NSRegularExpression(
+        pattern: "-(?:large|badge|small|tiny|crop|original)(\\.(?:jpe?g|png))",
+        options: [.caseInsensitive]) else { return raw }
+    let range = NSRange(location: 0, length: (raw as NSString).length)
+    return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "-t500x500$1")
+}
+
 // MARK: - Downloads
 
 enum DownloadState: Equatable {
@@ -396,6 +401,10 @@ final class DownloadCenter: ObservableObject {
             var artwork: Data?
             if let art = resolved.artworkURL, let artURL = URL(string: art) {
                 artwork = await MishAudioResolver.fetchArtwork(artURL)
+                if artwork == nil, art.contains("-t500x500"),
+                   let fallback = URL(string: art.replacingOccurrences(of: "-t500x500", with: "-large")) {
+                    artwork = await MishAudioResolver.fetchArtwork(fallback)
+                }
             }
             await embedMetadata(fileURL: fileURL, resolved: resolved, artwork: artwork)
             update(id) {

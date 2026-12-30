@@ -1300,7 +1300,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val trackId = Uri.fromFile(target).toString()
             var artUri: String? = null
             resolved.artworkUrl?.let { artUrl ->
-                val bytes = withContext(Dispatchers.IO) { AudioDownloader.fetchBytes(artUrl) }
+                val bytes = withContext(Dispatchers.IO) {
+                    AudioDownloader.fetchBytes(artUrl) ?: if (artUrl.contains("-t500x500")) {
+                        AudioDownloader.fetchBytes(artUrl.replace("-t500x500", "-large"))
+                    } else null
+                }
                 val bitmap = bytes?.let { decodeScaled(it) }
                 if (bitmap != null) artUri = saveArtworkFile(trackId, bitmap)
             }

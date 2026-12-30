@@ -184,11 +184,8 @@ object AudioDownloader {
         val title = json.optString("title").trim().ifEmpty { "SoundCloud audio" }
         val artist = json.optJSONObject("user")?.optString("username")?.trim().orEmpty().ifEmpty { "Unknown Artist" }
         val durationMs = json.optLong("duration", 0L)
-        var artwork = json.optString("artwork_url").takeIf { it.startsWith("http") }
-        if (artwork == null) {
-            artwork = json.optJSONObject("user")?.optString("artwork_url")?.takeIf { it.startsWith("http") }
-        }
-        artwork = artwork?.replace("-large", "-t500")?.replace("-badge", "-t500")
+        val artwork = soundCloudArtwork(json.optString("artwork_url"))
+            ?: soundCloudArtwork(json.optJSONObject("user")?.optString("artwork_url").orEmpty())
 
         val transcodings = json.optJSONObject("media")?.optJSONArray("transcodings") ?: JSONArray()
         var progressive: JSONObject? = null
@@ -241,6 +238,13 @@ object AudioDownloader {
             title = title, artist = artist, album = "SoundCloud", durationMs = durationMs,
             artworkUrl = artwork, extension = ext, hlsInitUrl = init, hlsSegments = segments,
         )
+    }
+
+    /** SoundCloud serves 500x500 art at -t500x500; -t500 gives a 404. */
+    private fun soundCloudArtwork(raw: String?): String? {
+        if (raw.isNullOrBlank() || !raw.startsWith("http")) return null
+        return Regex("""-(?:large|badge|small|tiny|crop|original)(\.(?:jpe?g|png))""", RegexOption.IGNORE_CASE)
+            .replace(raw, "-t500x500$1")
     }
 
     private fun findClientId(text: String): String? =
