@@ -125,33 +125,31 @@ fun MishRoot() {
     }
 
     CompositionLocalProvider(LocalMishAccent provides accent, LocalMishMain provides main) {
-        BatteryLockGate {
-            Box(Modifier.fillMaxSize().background(Color(0xFF08080A))) {
-                val report = crashReport
-                if (report != null) {
-                    CrashScreen(report) {
-                        CrashLog.clear(context)
-                        crashReport = null
-                    }
-                } else when (stage) {
-                    Stage.INTRO -> MishLogoIntro {
-                        stage = when {
-                            !settings.setupComplete -> Stage.SETUP
-                            !profile.isSignedUp -> Stage.MISH_ID
-                            else -> Stage.MAIN
-                        }
-                    }
-
-                    Stage.SETUP -> MishSetupWizard(vm) {
-                        stage = if (profile.isSignedUp) Stage.MAIN else Stage.MISH_ID
-                    }
-
-                    Stage.MISH_ID -> MishIDSignUp(vm) {
-                        stage = Stage.MAIN
-                    }
-
-                    Stage.MAIN -> MainScreen(vm)
+        Box(Modifier.fillMaxSize().background(Color(0xFF08080A))) {
+            val report = crashReport
+            if (report != null) {
+                CrashScreen(report) {
+                    CrashLog.clear(context)
+                    crashReport = null
                 }
+            } else when (stage) {
+                Stage.INTRO -> MishLogoIntro {
+                    stage = when {
+                        !settings.setupComplete -> Stage.SETUP
+                        !profile.isSignedUp -> Stage.MISH_ID
+                        else -> Stage.MAIN
+                    }
+                }
+
+                Stage.SETUP -> MishSetupWizard(vm) {
+                    stage = if (profile.isSignedUp) Stage.MAIN else Stage.MISH_ID
+                }
+
+                Stage.MISH_ID -> MishIDSignUp(vm) {
+                    stage = Stage.MAIN
+                }
+
+                Stage.MAIN -> MainScreen(vm)
             }
         }
     }
