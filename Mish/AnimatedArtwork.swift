@@ -5,8 +5,8 @@ import SwiftUI
 import UIKit
 
 /// Builds the 3:4 album art used by the iOS 26 Lock Screen Now Playing view,
-/// plus a short looping zoom video for it. The in-app Now Playing background
-/// uses the same 3:4 crop and zoom, so both stay in sync.
+/// plus a short looping zoom video for it. The zoom effect lives only on the
+/// lock screen; the in-app player shows a static picture and a gradient.
 final class MishAnimatedArtworkStore {
     static let shared = MishAnimatedArtworkStore()
 
@@ -241,34 +241,29 @@ final class MishAnimatedArtworkStore {
     }
 }
 
-/// In-app twin of the lock screen art: same 3:4 crop, same slow zoom.
-struct MishAnimatedArtworkBackground: View {
+/// In-app backdrop for the full-screen player: a static, blurred copy of the
+/// album art fading into a dark gradient (Apple Music style). It does not move.
+/// The zoom video is only used by the iOS 26 Lock Screen Now Playing view.
+struct MishStaticArtworkBackground: View {
     let artwork: UIImage
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var cropped: UIImage?
-    @State private var zoom = false
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                if let cropped {
-                    Image(uiImage: cropped)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(zoom ? 1.09 : 1.0)
-                        .clipped()
-                } else {
-                    Color.black
-                }
+                Color.black
+
+                Image(uiImage: artwork)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .blur(radius: 60)
+                    .clipped()
 
                 LinearGradient(
                     colors: [
+                        Color.black.opacity(0.42),
                         Color.black.opacity(0.50),
-                        Color.black.opacity(0.12),
-                        Color.black.opacity(0.38),
-                        Color.black.opacity(0.70)
+                        Color.black.opacity(0.74)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -278,16 +273,5 @@ struct MishAnimatedArtworkBackground: View {
             .clipped()
         }
         .ignoresSafeArea()
-        .onAppear { prepare() }
-        .onChange(of: ObjectIdentifier(artwork)) { _, _ in prepare() }
-    }
-
-    private func prepare() {
-        cropped = MishAnimatedArtworkStore.crop3x4(artwork)
-        guard !reduceMotion else { return }
-        zoom = false
-        withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) {
-            zoom = true
-        }
     }
 }

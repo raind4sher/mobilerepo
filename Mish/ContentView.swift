@@ -401,7 +401,7 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             } else if settings.baseTheme != .amoled,
                       let art = player.currentTrack?.artwork,
                       themeStore.activeTheme.backgroundImageFilename == nil {
-                MishAnimatedArtworkBackground(artwork: art)
+                MishStaticArtworkBackground(artwork: art)
             } else {
                 standardBackground
             }
@@ -869,46 +869,160 @@ struct NowPlayingView: View {
         player.duration > 0 ? min(max(displayTime / player.duration, 0), 1) : 0
     }
     
+    /// Full-screen Apple Music style layout: static art at the top, controls
+    /// below, and the lyrics in the middle where you can see them.
+    private var appleMusicLayout: Bool {
+        edgeToEdgeArt && settings.layout == .classic
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            HStack(spacing: 10) {
-                ScrollView(showsIndicators: false) {
-                    VStack(
-                        spacing: settings.layout == .minimal ? 12 : 18
-                    ) {
-                        switch settings.layout {
-                        case .classic:
-                            if !edgeToEdgeArt {
-                                artwork
+            Group {
+                if appleMusicLayout {
+                    appleMusicPlayer
+                } else {
+                    HStack(spacing: 10) {
+                        ScrollView(showsIndicators: false) {
+                            VStack(
+                                spacing: settings.layout == .minimal ? 12 : 18
+                            ) {
+                                switch settings.layout {
+                                case .classic:
+                                    if !edgeToEdgeArt {
+                                        artwork
+                                    }
+            
+                                    trackInfo
+            
+                                case .vinyl:
+                                    vinylArtwork
+            
+                                    trackInfo
+            
+                                case .minimal:
+                                    minimalHeader
+                                }
+                                seekBar
+                                controls
+                                lyricsPreview
+                                upNext
                             }
-                            
-                            trackInfo
-    
-                        case .vinyl:
-                            vinylArtwork
-    
-                            trackInfo
-    
-                        case .minimal:
-                            minimalHeader
+                            .padding(.horizontal, 12)
+                            .padding(.top, 6)
+                            .padding(.bottom, 12)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .foregroundStyle(appleMusicLayout ? Color.white : mainText)
+        }
+        .animation(.easeInOut(duration: 0.3), value: specialMode)
+        .animation(.easeInOut(duration: 0.3), value: appleMusicLayout)
+        .animation(.easeInOut(duration: 0.3), value: settings.layout)
+        .animation(.easeInOut(duration: 0.3), value: settings.baseTheme)
+    }
+
+    private var appleMusicPlayer: some View {
+        GeometryReader { geo in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    appleMusicArtwork(
+                        height: min(geo.size.width, geo.size.height * 0.46)
+                    )
+
+                    VStack(spacing: 18) {
+                        trackInfo
                         seekBar
+                        appleMusicLyrics
                         controls
-                        lyricsPreview
                         upNext
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 20)
                     .padding(.top, 6)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 14)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .foregroundStyle(mainText)
-        .animation(.easeInOut(duration: 0.3), value: specialMode)
-        .animation(.easeInOut(duration: 0.3), value: settings.layout)
-        .animation(.easeInOut(duration: 0.3), value: settings.baseTheme)
+    }
+
+    /// Static album art, full width, fading into the blurred gradient below.
+    @ViewBuilder
+    private func appleMusicArtwork(height: CGFloat) -> some View {
+        if let image = player.currentTrack?.artwork {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: max(height, 160))
+                .overlay {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                }
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0),
+                            Color.black.opacity(0.28)
+                        ],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 110)
+                    .allowsHitTesting(false)
+                }
+        }
+    }
+
+    /// Synced lyrics in the middle of the screen, Apple Music style:
+    /// the current line is big and bold, the next line is dimmer.
+    /// Tap it to open the full Lyrics tab.
+    private var appleMusicLyrics: some View {
+        Button(action: onShowLyrics) {
+            Group {
+                if !lyricsModel.syncedLines.isEmpty {
+                    VStack(spacing: 5) {
+                        Text(currentSyncedLine ?? "♪")
+                            .font(.system(size: 22, weight: .bold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
+                            .contentTransition(.opacity)
+
+                        if let next = nextSyncedLine {
+                            Text(next)
+                                .font(.system(size: 16, weight: .semibold))
+                                .opacity(0.55)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(1)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.2), value: syncedLyricIndex)
+                } else if let lyrics = lyricsModel.lyrics {
+                    Text(lyrics)
+                        .font(.system(size: 15, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(4)
+                        .lineLimit(3)
+                } else if lyricsModel.isLoading {
+                    ProgressView("Finding lyrics…")
+                        .font(.system(size: 13))
+                } else {
+                    Text(lyricsModel.errorMessage ?? "Lyrics will appear here.")
+                        .font(.system(size: 13))
+                        .multilineTextAlignment(.center)
+                        .opacity(0.75)
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 96)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens full lyrics")
     }
 
     
