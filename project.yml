@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.6.19"
+    CURRENT_PROJECT_VERSION: "24"
 
 targets:
   Mish:
@@ -29,6 +29,8 @@ targets:
       - framework: Mish/Frameworks/discord_social_sdk/lib/release/discord_partner_sdk.xcframework
         embed: true
         codeSign: true                 # CHANGED
+      - target: MishLyricsWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.mish.player
@@ -52,8 +54,29 @@ targets:
         # keep playing with the screen locked / app in the background (no special entitlement needed)
         UIBackgroundModes:
           - audio
+        # lock screen + Dynamic Island synced lyrics
+        NSSupportsLiveActivities: true
         # makes an "mish" folder appear in the Files app under "On My iPhone": drop music in there
         UIAppFonts:
           - delagothicone-regular.ttf
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+
+  MishLyricsWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MishLyricsWidget
+      - path: Mish/Shared/LyricsActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mish.player.LyricsWidget
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: MishLyricsWidget/Info.plist
+      properties:
+        CFBundleDisplayName: mish Lyrics
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

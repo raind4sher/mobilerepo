@@ -398,6 +398,10 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 Color.black.opacity(0.20)
                     .ignoresSafeArea()
         
+            } else if settings.baseTheme != .amoled,
+                      let art = player.currentTrack?.artwork,
+                      themeStore.activeTheme.backgroundImageFilename == nil {
+                MishAnimatedArtworkBackground(artwork: art)
             } else {
                 standardBackground
             }

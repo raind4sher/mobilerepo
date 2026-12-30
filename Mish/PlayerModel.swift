@@ -51,6 +51,12 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Active for playing and paused tracks, but false after playback reaches its end.
     var isUnderscoresMode: Bool {
         guard hasActivePlayback, let artist = currentTrack?.artist else { return false }
+        // The underscores look uses black text on a white background.
+        // Keep it off for AMOLED, where black text would sit on pure black.
+        let defaults = UserDefaults.standard
+        let specialOn = (defaults.object(forKey: "mishSpecialArtistModesEnabled") as? Bool) ?? true
+        let baseTheme = defaults.string(forKey: "mish.baseTheme") ?? "smoked"
+        guard specialOn, baseTheme != "amoled" else { return false }
         return artist.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare("underscores") == .orderedSame
     }
@@ -270,6 +276,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             currentIndex = nil
             spectrum = Array(repeating: 0, count: MishSpectrumAnalyzer.bandCount)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            LyricsLiveActivityManager.shared.stop()
         }
         scan()
     }
@@ -691,6 +698,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         startTimer()
         updateNowPlaying()
         publishLastFMNowPlaying()
+        LyricsLiveActivityManager.shared.tick(
+            title: tracks[index].title,
+            artist: tracks[index].artist,
+            time: 0,
+            isPlaying: true
+        )
     }
 
     // MARK: - AutoMix
@@ -826,6 +839,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         startTimer()
         updateNowPlaying()
         publishLastFMNowPlaying()
+        LyricsLiveActivityManager.shared.tick(
+            title: currentTrack?.title,
+            artist: currentTrack?.artist,
+            time: player?.currentTime ?? 0,
+            isPlaying: true
+        )
     }
 
     func pause() {
@@ -834,6 +853,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         isPlaying = false
         timer?.invalidate()
         updateNowPlaying()
+        LyricsLiveActivityManager.shared.tick(
+            title: currentTrack?.title,
+            artist: currentTrack?.artist,
+            time: player?.currentTime ?? 0,
+            isPlaying: false
+        )
     }
 
     func next() {
@@ -977,6 +1002,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         p.currentTime = max(0, min(time, p.duration))
         currentTime = p.currentTime
         updateNowPlaying()
+        LyricsLiveActivityManager.shared.tick(
+            title: currentTrack?.title,
+            artist: currentTrack?.artist,
+            time: p.currentTime,
+            isPlaying: isPlaying
+        )
     }
 
     func cycleRepeat() {
@@ -996,6 +1027,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         currentTime = 0
         timer?.invalidate()
         updateNowPlaying()
+        LyricsLiveActivityManager.shared.stop()
     }
 
     private func startTimer() {
@@ -1004,6 +1036,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         let tick = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self = self, let player = self.player else { return }
             self.currentTime = player.currentTime
+            LyricsLiveActivityManager.shared.tick(
+                title: self.currentTrack?.title,
+                artist: self.currentTrack?.artist,
+                time: player.currentTime,
+                isPlaying: self.isPlaying
+            )
             self.scrobbleTick()
             self.autoMixTick(player)
             guard self.player === player else { return }   // AutoMix just swapped songs
@@ -1101,6 +1139,11 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         ]
         if let image = t.artwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            if #available(iOS 26.0, *) {
+                if let animated = MishAnimatedArtworkStore.shared.nowPlayingArtwork(for: image) {
+                    info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
+                }
+            }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }

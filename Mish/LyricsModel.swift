@@ -25,6 +25,7 @@ final class LyricsModel: ObservableObject {
         syncedLines = []
         errorMessage = nil
         isLoading = false
+        LyricsLiveActivityManager.shared.reset()
     }
 
     func load(artist: String, title: String) async {
@@ -53,6 +54,7 @@ final class LyricsModel: ObservableObject {
         syncedLines = []
         errorMessage = nil
         isLoading = true
+        LyricsLiveActivityManager.shared.lyricsLoading(artist: artist, title: title)
 
         defer {
             if requestID == id {
@@ -72,6 +74,7 @@ final class LyricsModel: ObservableObject {
 
             guard let url = components.url else {
                 errorMessage = "Couldn't create the lyrics request."
+                LyricsLiveActivityManager.shared.lyricsUnavailable(artist: artist, title: title)
                 return
             }
 
@@ -91,6 +94,7 @@ final class LyricsModel: ObservableObject {
             guard let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode) else {
                 errorMessage = "Lyrics weren't found for this song."
+                LyricsLiveActivityManager.shared.lyricsUnavailable(artist: artist, title: title)
                 return
             }
 
@@ -117,10 +121,14 @@ final class LyricsModel: ObservableObject {
                 errorMessage = lyrics == nil
                     ? "No lyrics available for this song."
                     : "Lyrics found, but synced timing isn't available."
+                LyricsLiveActivityManager.shared.lyricsUnavailable(artist: artist, title: title)
+            } else {
+                LyricsLiveActivityManager.shared.lyricsReady(artist: artist, title: title, lines: timedLines)
             }
         } catch {
             guard requestID == id else { return }
             errorMessage = "Couldn't load lyrics. Check your connection."
+            LyricsLiveActivityManager.shared.lyricsUnavailable(artist: artist, title: title)
         }
     }
 

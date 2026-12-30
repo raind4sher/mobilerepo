@@ -148,9 +148,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val isUnderscoresMode: Boolean
         get() = hasActivePlayback && currentTrack?.artist?.trim()?.equals("underscores", ignoreCase = true) == true
 
-    /** True only when the special underscores look is turned on, so it matches the white background. */
+    /**
+     * True only when the special underscores look is turned on, so it matches the white background.
+     * Stays off in AMOLED mode, where black text would sit on a black background.
+     */
     val isSpecialUnderscores: Boolean
-        get() = settings.specialArtistModes && isUnderscoresMode
+        get() = settings.specialArtistModes &&
+            settings.baseTheme != dev.mish.player.MishBaseTheme.AMOLED &&
+            isUnderscoresMode
 
     val isJaneRemoverMode: Boolean
         get() = hasActivePlayback && currentTrack?.artist?.trim()?.equals("Jane Remover", ignoreCase = true) == true
