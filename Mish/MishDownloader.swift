@@ -323,16 +323,16 @@ enum MishAudioResolver {
             hlsInitURL: initURL, hlsSegmentURLs: segments
         )
     }
-}
 
-/// SoundCloud serves 500x500 art at -t500x500; -t500 gives a 404.
-private static func soundCloudArtwork(_ raw: String?) -> String? {
-    guard let raw = raw, raw.hasPrefix("http") else { return nil }
-    guard let regex = try? NSRegularExpression(
-        pattern: "-(?:large|badge|small|tiny|crop|original)(\\.(?:jpe?g|png))",
-        options: [.caseInsensitive]) else { return raw }
-    let range = NSRange(location: 0, length: (raw as NSString).length)
-    return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "-t500x500$1")
+    /// SoundCloud serves 500x500 art at -t500x500; -t500 gives a 404.
+    private static func soundCloudArtwork(_ raw: String?) -> String? {
+        guard let raw = raw, raw.hasPrefix("http") else { return nil }
+        guard let regex = try? NSRegularExpression(
+            pattern: "-(?:large|badge|small|tiny|crop|original)(\\.(?:jpe?g|png))",
+            options: [.caseInsensitive]) else { return raw }
+        let range = NSRange(location: 0, length: (raw as NSString).length)
+        return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "-t500x500$1")
+    }
 }
 
 // MARK: - Downloads
