@@ -719,12 +719,9 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
             navItem("Lyrics", icon: "text.quote", for: .lyrics)
             navItem("About", icon: "info.circle", for: .about)
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 5)
-        .mishGlass(cornerRadius: 24)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 5)
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
     
 
@@ -753,16 +750,6 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                             ? Color.black.opacity(0.55)
                             : Color.white.opacity(0.58))
                 )
-                .background {
-                    if tab == target {
-                        RoundedRectangle(cornerRadius: 17, style: .continuous)
-                            .fill(.white.opacity(specialMode ? 0.14 : 0.16))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                    .strokeBorder(.white.opacity(0.24), lineWidth: 1)
-                            }
-                    }
-                }
             }
             .buttonStyle(.plain)
         }
@@ -964,12 +951,13 @@ struct NowPlayingView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
                         appleMusicArtwork(
-                            height: max(geo.size.height * 0.54, 280)
+                            height: max(geo.size.height * 0.54 - 34, 240)
                         )
                         appleMusicLyricLine
                             .padding(.horizontal, 24)
                             .padding(.bottom, 30)
                     }
+                    .padding(.top, 34)
 
                     VStack(alignment: .leading, spacing: 0) {
                         appleMusicTitleRow
@@ -1014,16 +1002,27 @@ struct NowPlayingView: View {
                 .clipped()
                 .overlay(alignment: .bottom) {
                     LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0), location: 0.0),
-                            .init(color: Color.black.opacity(0.10), location: 0.45),
-                            .init(color: Color.black.opacity(0.55), location: 1.0)
+                        colors: [
+                            Color.black.opacity(0),
+                            Color.black.opacity(0.55)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: height * 0.42)
+                    .frame(height: height * 0.45)
                     .allowsHitTesting(false)
+                }
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white, location: 0.6),
+                            .init(color: .white.opacity(0.55), location: 0.82),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
         }
     }
