@@ -26,6 +26,50 @@ final class LyricsLiveActivityManager {
         if let existing = Activity<LyricsActivityAttributes>.activities.first {
             activity = existing
         }
+
+        // iOS drops most local Live Activity updates while the app is in the background,
+        // so the card can be stuck on an old line. Re-sync whenever the app comes back
+        // to the foreground (and when the device unlocks while the app is in the background).
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.resync()
+        }
+        center.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.resync()
+        }
+        center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pushLatest()
+        }
+    }
+
+    /// Re-reads the system's Live Activity list (the Activity object can be left
+    /// obsolete) and sends the current lyric line again even if the last state
+    /// we tried to send matched it.
+    private func resync() {
+        let current = Activity<LyricsActivityAttributes>.activities.first { candidate in
+            candidate.activityState == .active || candidate.activityState == .stale
+        }
+        activity = current
+        lastState = nil
+        evaluate()
+    }
+
+    /// Forces one update with the current line (used right before the app leaves the foreground).
+    private func pushLatest() {
+        lastState = nil
+        evaluate()
     }
 
     // MARK: Playback side

@@ -792,6 +792,15 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
 }
 
 // MARK: - Now playing screen
+private extension View {
+    /// Outline-like shadow so white text stays readable on top of album art.
+    func mishOnArtText() -> some View {
+        self
+            .shadow(color: .black.opacity(0.95), radius: 1, x: 0, y: 1)
+            .shadow(color: .black.opacity(0.7), radius: 5, x: 0, y: 2)
+    }
+}
+
 struct NowPlayingView: View {
     @EnvironmentObject var player: PlayerModel
     @EnvironmentObject var lyricsModel: LyricsModel
@@ -799,6 +808,7 @@ struct NowPlayingView: View {
     @State private var liked = false
     @State private var scrubbing = false
     @EnvironmentObject private var settings: MishSettings
+    @EnvironmentObject private var themeStore: MishThemeStore
     @State private var scrubValue: Double = 0
     @State private var frozenSpectrum: [Float]? = nil
     @State private var vinylRotation: Double = 0
@@ -823,6 +833,22 @@ struct NowPlayingView: View {
     }
     private var mainText: Color { specialMode ? .black : MishPalette.main }
     private var secondaryText: Color { specialMode ? Color.black.opacity(0.62) : Color(hex: 0xa7a8b3) }
+    /// Same conditions as the full-screen album art background in ContentView:
+    /// when true, the Playing tab sits directly on the edge-to-edge art (no card).
+    private var edgeToEdgeArt: Bool {
+        guard let track = player.currentTrack,
+              track.artwork != nil,
+              !specialMode,
+              !player.isSmilePlusMode,
+              !(specialArtistModesEnabled && player.isJaneRemoverMode),
+              !isBeautySleepTrack,
+              !isDoItTrack,
+              settings.baseTheme != .amoled,
+              themeStore.activeTheme.backgroundImageFilename == nil else {
+            return false
+        }
+        return true
+    }
     private var progressTrack: Color { specialMode ? Color.black.opacity(0.22) : Color(hex: 0x454650) }
     private var progressFill: Color { specialMode ? .black : Color(hex: 0xf5f5f7) }
     private var displayTime: Double { scrubbing ? scrubValue : player.currentTime }
@@ -839,7 +865,9 @@ struct NowPlayingView: View {
                     ) {
                         switch settings.layout {
                         case .classic:
-                            artwork
+                            if !edgeToEdgeArt {
+                                artwork
+                            }
                             
                             trackInfo
     
@@ -1059,16 +1087,47 @@ struct NowPlayingView: View {
     }
     
     
-   private var lyricsPreview: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    private var syncedLyricIndex: Int? {
+        lyricsModel.syncedLines.lastIndex { $0.time <= player.currentTime }
+    }
+
+    private var currentSyncedLine: String? {
+        guard let index = syncedLyricIndex,
+              lyricsModel.syncedLines.indices.contains(index) else { return nil }
+        let text = lyricsModel.syncedLines[index].text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "♪" : text
+    }
+
+    private var nextSyncedLine: String? {
+        let start = (syncedLyricIndex ?? -1) + 1
+        guard start < lyricsModel.syncedLines.count else { return nil }
+        for i in start..<lyricsModel.syncedLines.count {
+            let text = lyricsModel.syncedLines[i].text
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    private var lyricsPreview: some View {
+        Group {
+            if edgeToEdgeArt {
+                lyricsPreviewOnArt
+            } else {
+                lyricsPreviewPanel
+            }
+        }
+    }
+
+    private var lyricsHeader: some View {
         HStack {
             Text("LYRICS")
                 .font(.system(size: 10, weight: .heavy))
                 .tracking(2)
-                .foregroundStyle(.white.opacity(0.85)) // 👈 Explicit white style!
-    
+
             Spacer()
-    
+
             Button(action: onShowLyrics) {
                 Label(
                     "View all",
@@ -1077,59 +1136,89 @@ struct NowPlayingView: View {
                 .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.white) // 👈 Make button crisp white
         }
-    
-        if let lyrics = lyricsModel.lyrics {
+    }
+
+    @ViewBuilder
+    private var lyricsBody: some View {
+        if !lyricsModel.syncedLines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(currentSyncedLine ?? "♪")
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .contentTransition(.opacity)
+
+                if let next = nextSyncedLine {
+                    Text(next)
+                        .font(.system(size: 13, weight: .medium))
+                        .opacity(0.78)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(.easeInOut(duration: 0.2), value: syncedLyricIndex)
+        } else if let lyrics = lyricsModel.lyrics {
             Text(lyrics)
-                .font(.system(size: 14, weight: .medium))
-                .lineSpacing(5)
-                .lineLimit(4)
-                .foregroundStyle(.white) // 👈 Force text bright white
-                .shadow(color: .black.opacity(0.8), radius: 2, x: 0, y: 1) // 👈 Crisp drop shadow!
-                .frame(
-                    maxWidth: .infinity,
-                    alignment: .leading
-                )
+                .font(.system(size: 13, weight: .medium))
+                .lineSpacing(4)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else if lyricsModel.isLoading {
             ProgressView("Finding lyrics…")
                 .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.8))
+                .opacity(0.85)
         } else {
-            Text(
-                lyricsModel.errorMessage
-                    ?? "Lyrics will appear here."
-            )
-            .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.6))
+            Text(lyricsModel.errorMessage ?? "Lyrics will appear here.")
+                .font(.system(size: 12))
+                .opacity(0.75)
         }
     }
-    .padding(15)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    
-    // 👇 FIXED BACKGROUND: Adds a dark tint layer beneath the material so art stops bleeding through!
-    .background {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(Color.black.opacity(0.68)) // Dark opaque tint layer
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+
+    /// Small white text straight on the album art, no panel. Uses layered shadows
+    /// so the lines stay readable over bright parts of the cover.
+    private var lyricsPreviewOnArt: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            lyricsHeader
+            lyricsBody
+        }
+        .foregroundStyle(.white)
+        .mishOnArtText()
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .overlay {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .strokeBorder(
-                LinearGradient(
-                    colors: [
-                        .white.opacity(0.42),
-                        .white.opacity(0.08),
-                        .white.opacity(0.20)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 1
-            )
+
+    /// Dark glass panel, used only when the Playing tab is not sitting on the full-screen art.
+    private var lyricsPreviewPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            lyricsHeader
+            lyricsBody
+        }
+        .foregroundStyle(.white)
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.black.opacity(0.68))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.42),
+                            .white.opacity(0.08),
+                            .white.opacity(0.20)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        }
+        .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
     }
-    .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-}
     
     private var seekBar: some View {
         VStack(spacing: 7) {

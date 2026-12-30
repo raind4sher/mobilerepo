@@ -16,8 +16,8 @@ android {
         applicationId = "dev.mish.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.6.19-android"
+        versionCode = 25
+        versionName = "0.6.20-android"
     }
 
     sourceSets {
