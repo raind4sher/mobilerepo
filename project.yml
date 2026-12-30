@@ -56,6 +56,8 @@ targets:
           - audio
         # lock screen + Dynamic Island synced lyrics
         NSSupportsLiveActivities: true
+        # allows frequent Live Activity updates (used by remote push when we add it)
+        NSSupportsLiveActivitiesFrequentUpdates: true
         # makes an "mish" folder appear in the Files app under "On My iPhone": drop music in there
         UIAppFonts:
           - delagothicone-regular.ttf

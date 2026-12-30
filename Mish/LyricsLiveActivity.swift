@@ -183,6 +183,7 @@ final class LyricsLiveActivityManager {
             )
             guard waiting != lastState else { return }
             lastState = waiting
+            logStateSize(waiting)
             let content = ActivityContent(state: waiting, staleDate: nil)
             Task { await activity.update(content) }
             return
@@ -198,6 +199,7 @@ final class LyricsLiveActivityManager {
         if let activity, activity.activityState == .active || activity.activityState == .stale {
             guard state != lastState else { return }
             lastState = state
+            logStateSize(state)
             let content = ActivityContent(state: state, staleDate: nil)
             Task { await activity.update(content) }
             return
@@ -218,6 +220,7 @@ final class LyricsLiveActivityManager {
             )
             activity = started
             lastState = state
+            logStateSize(state)
         } catch {
             print("Mish Live Activity failed to start:", error)
         }
@@ -256,13 +259,43 @@ final class LyricsLiveActivityManager {
             }
         }
 
+        // Rolling window of upcoming lines (current line first). Kept small so
+        // the whole state stays far below the 4 KB ActivityKit limit.
+        var window: [LyricsActivityAttributes.TimedLine] = []
+        var chars = 0
+        let startIndex = max(0, index ?? 0)
+        let endIndex = min(lines.count, startIndex + 16)
+        if startIndex < endIndex {
+            for i in startIndex..<endIndex {
+                let text = cleanLine(lines[i].text)
+                if chars + text.count > 1000 { break }
+                chars += text.count
+                window.append(
+                    LyricsActivityAttributes.TimedLine(
+                        time: lines[i].time,
+                        text: text
+                    )
+                )
+            }
+        }
+
         return LyricsActivityAttributes.ContentState(
             title: title,
             artist: artist,
             currentLine: current,
             nextLine: next,
-            isPlaying: playing
+            isPlaying: playing,
+            lines: window,
+            anchorTime: time,
+            anchorDate: Date()
         )
+    }
+
+    /// Debug helper: prints the encoded state size. Must stay under 4 KB.
+    private func logStateSize(_ state: LyricsActivityAttributes.ContentState) {
+        if let data = try? JSONEncoder().encode(state) {
+            print("Mish Live Activity state bytes:", data.count)
+        }
     }
 
     private func cleanLine(_ raw: String) -> String {
