@@ -831,6 +831,19 @@ struct NowPlayingView: View {
             in: .whitespacesAndNewlines
         ).localizedCaseInsensitiveCompare("underscores") == .orderedSame
     }
+    private var isBeautySleepTrack: Bool {
+        guard specialArtistModesEnabled,
+              let track = player.currentTrack else {
+            return false
+        }
+
+        return track.title.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        ).localizedCaseInsensitiveCompare("Beauty Sleep") == .orderedSame
+        && track.artist.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        ).localizedCaseInsensitiveCompare("Jane Remover") == .orderedSame
+    }
     private var mainText: Color { specialMode ? .black : MishPalette.main }
     private var secondaryText: Color { specialMode ? Color.black.opacity(0.62) : Color(hex: 0xa7a8b3) }
     /// Same conditions as the full-screen album art background in ContentView:

@@ -21,12 +21,10 @@ jobs:
 
       - name: Select Xcode 26
         run: |
-          for app in Xcode_26.3 Xcode_26.2 Xcode_26.1.1 Xcode_26.0.1 Xcode_26; do
-            if [ -d "/Applications/$app.app" ]; then
-              sudo xcode-select -s "/Applications/$app.app"
-              break
-            fi
-          done
+          if ! xcodebuild -version | grep -q "Xcode 26"; then
+            app=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort | tail -1)
+            if [ -n "$app" ]; then sudo xcode-select -s "$app"; fi
+          fi
           xcodebuild -version
           xcodebuild -version | grep -q "Xcode 26" || { echo "Xcode 26 is not installed on this runner"; exit 1; }
 
