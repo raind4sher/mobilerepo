@@ -606,11 +606,11 @@ struct DownloadView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Paste a YouTube or SoundCloud song link. Mish saves the song on your phone and adds it to your library.")
+                    Text("Mish Downloader: just find a good YouTube or SoundCloud song link. Mish then saves the song on your phone and adds it to your library.")
                         .font(.system(size: 12))
                         .foregroundColor(.mishDim)
 
-                    TextField("YouTube or SoundCloud link", text: $link)
+                    TextField("finddd yourself a YouTube or SoundCloud link...", text: $link)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
@@ -623,10 +623,10 @@ struct DownloadView: View {
                             link = ""
                             hint = nil
                         } else {
-                            hint = "Paste a YouTube or SoundCloud link first."
+                            hint = "ouuu.. make sure to paste a YouTube or SoundCloud link first ;)"
                         }
                     } label: {
-                        Text("Download")
+                        Text("download file")
                             .font(.system(size: 14, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -644,13 +644,13 @@ struct DownloadView: View {
 
                     if !center.items.isEmpty {
                         HStack {
-                            Text("DOWNLOADS")
+                            Text("Your Downloads")
                                 .font(.system(size: 11, weight: .heavy))
                                 .tracking(1.4)
                                 .foregroundColor(.mishGreen)
                             Spacer()
                             if center.items.contains(where: { $0.state == .done || $0.state == .failed }) {
-                                Button("Clear done") { center.clearFinished() }
+                                Button("Clear completed") { center.clearFinished() }
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundColor(.white.opacity(0.7))
                             }
@@ -660,14 +660,14 @@ struct DownloadView: View {
                         }
                     }
 
-                    Text("YouTube and SoundCloud send AAC audio. Mish saves the best stream as an m4a file, so it plays offline and stays in your library.")
+                    Text("YouTube and SoundCloud send AAC audio as part of a compression thing. Mish just saves the best stream as an m4a file, so it plays offline and stays in your library.")
                         .font(.system(size: 11))
                         .foregroundColor(.mishDim)
                 }
                 .padding(20)
             }
             .background(Color(hex: 0x0D0D11).ignoresSafeArea())
-            .navigationTitle("Download audio")
+            .navigationTitle("Mish audio downloader")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
