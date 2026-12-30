@@ -26,7 +26,7 @@ private struct Meta {
 }
 
 /// Everything about playback lives here; the SwiftUI views only watch it and call its methods.
-final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class PlayerModel: NSObject, ObservableObject, MishFXPlayerDelegate {
 
     // MARK: - State the UI watches
     @Published private(set) var tracks: [Track] = []
@@ -46,6 +46,26 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var repeatMode: RepeatMode = .off
     @Published var shuffleOn = false {
         didSet { rebuildOrder() }
+    }
+
+    // MARK: - Audio FX (saved between launches)
+    @Published private(set) var eqEnabled = true
+    @Published private(set) var eqBands: [Float] = MishAudioFX.flat
+    @Published private(set) var playbackSpeed: Double = 1
+    @Published private(set) var pitchSemitones: Double = 0
+
+    private enum FXKey {
+        static let eqEnabled = "mish.audioFX.eqEnabled"
+        static let eqBands = "mish.audioFX.eqBands"
+        static let speed = "mish.audioFX.speed"
+        static let pitch = "mish.audioFX.pitch"
+    }
+
+    /// True when speed, pitch or any EQ band is not flat.
+    var isAudioFXActive: Bool {
+        abs(playbackSpeed - 1) > 0.001
+            || abs(pitchSemitones) > 0.01
+            || (eqEnabled && eqBands.contains { abs($0) >= 0.05 })
     }
 
     /// Active for playing and paused tracks, but false after playback reaches its end.
@@ -82,7 +102,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
     // MARK: - Private state
-    private var player: AVAudioPlayer?
+    private var player: MishFXPlayer?
     private let audioSampler = MishAudioSampler()
     private let autoMix = MishAutoMix()
     private var autoMixBusy = false
@@ -162,6 +182,7 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: - Setup
     override init() {
         super.init()
+        loadAudioFX()
         configureAudioSession()
         configureRemoteCommands()
         NotificationCenter.default.addObserver(self,
@@ -219,6 +240,90 @@ final class PlayerModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             return .success
         }
+    }
+
+    // MARK: - Audio FX
+
+    func setSpeed(_ value: Double) {
+        let clamped = min(max(value, MishAudioFX.minSpeed), MishAudioFX.maxSpeed)
+        let rounded = (clamped * 20).rounded() / 20
+        guard rounded != playbackSpeed else { return }
+        playbackSpeed = rounded
+        UserDefaults.standard.set(rounded, forKey: FXKey.speed)
+        applyFXToPlayer()
+        updateNowPlaying()
+    }
+
+    func setPitch(_ semitones: Double) {
+        let clamped = min(max(semitones, MishAudioFX.minPitch), MishAudioFX.maxPitch)
+        guard clamped != pitchSemitones else { return }
+        pitchSemitones = clamped
+        UserDefaults.standard.set(clamped, forKey: FXKey.pitch)
+        applyFXToPlayer()
+    }
+
+    func setEQEnabled(_ on: Bool) {
+        guard on != eqEnabled else { return }
+        eqEnabled = on
+        UserDefaults.standard.set(on, forKey: FXKey.eqEnabled)
+        applyFXToPlayer()
+    }
+
+    func setEQBand(_ index: Int, gain: Float) {
+        guard eqBands.indices.contains(index) else { return }
+        let clamped = min(max(gain, -MishAudioFX.maxGain), MishAudioFX.maxGain)
+        guard clamped != eqBands[index] else { return }
+        var bands = eqBands
+        bands[index] = clamped
+        setEQBands(bands)
+    }
+
+    func setEQBands(_ gains: [Float]) {
+        guard gains.count == MishAudioFX.bandCount else { return }
+        let clamped = gains.map { min(max($0, -MishAudioFX.maxGain), MishAudioFX.maxGain) }
+        eqBands = clamped
+        UserDefaults.standard.set(clamped.map { Double($0) }, forKey: FXKey.eqBands)
+        applyFXToPlayer()
+    }
+
+    func resetAudioFX() {
+        playbackSpeed = 1
+        pitchSemitones = 0
+        eqBands = MishAudioFX.flat
+        eqEnabled = true
+        let defaults = UserDefaults.standard
+        defaults.set(1, forKey: FXKey.speed)
+        defaults.set(0, forKey: FXKey.pitch)
+        defaults.set(MishAudioFX.flat.map { Double($0) }, forKey: FXKey.eqBands)
+        defaults.set(true, forKey: FXKey.eqEnabled)
+        applyFXToPlayer()
+        updateNowPlaying()
+    }
+
+    private func loadAudioFX() {
+        let defaults = UserDefaults.standard
+        eqEnabled = (defaults.object(forKey: FXKey.eqEnabled) as? Bool) ?? true
+        if let saved = defaults.array(forKey: FXKey.eqBands) as? [Double],
+           saved.count == MishAudioFX.bandCount {
+            eqBands = saved.map { Float($0) }
+        }
+        if let savedSpeed = defaults.object(forKey: FXKey.speed) as? Double {
+            playbackSpeed = min(max(savedSpeed, MishAudioFX.minSpeed), MishAudioFX.maxSpeed)
+        }
+        if let savedPitch = defaults.object(forKey: FXKey.pitch) as? Double {
+            pitchSemitones = min(max(savedPitch, MishAudioFX.minPitch), MishAudioFX.maxPitch)
+        }
+    }
+
+    private func applyFXToPlayer() {
+        guard let player else { return }
+        applyFX(to: player)
+    }
+
+    private func applyFX(to p: MishFXPlayer) {
+        p.setRate(Float(playbackSpeed))
+        p.setPitch(semitones: Float(pitchSemitones))
+        p.setEQ(gains: eqBands, enabled: eqEnabled)
     }
 
     @objc private func handleInterruption(_ notification: Notification) {
@@ -659,7 +764,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         queueExcludedURLs.remove(trackKey(tracks[index].url))
     
         do {
-            let p = try AVAudioPlayer(contentsOf: tracks[index].url)
+            let p = try MishFXPlayer(contentsOf: tracks[index].url)
             p.delegate = self
             p.prepareToPlay()
     
@@ -676,11 +781,12 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         }
     }
     
-    /// Makes an already-playing AVAudioPlayer the current song.
-    private func adopt(_ p: AVAudioPlayer, index: Int) {
+    /// Makes an already-playing player the current song.
+    private func adopt(_ p: MishFXPlayer, index: Int) {
         queueExcludedURLs.remove(trackKey(tracks[index].url))
 
         player = p
+        applyFX(to: p)
         currentIndex = index
         beatDetector.reset()
         estimatedBPM = 0
@@ -746,7 +852,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
     }
 
     /// Called from the playback timer (10 times a second).
-    private func autoMixTick(_ p: AVAudioPlayer) {
+    private func autoMixTick(_ p: MishFXPlayer) {
         guard autoMixEnabled,
               isPlaying,
               !isScratching,
@@ -788,7 +894,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
 
     private func startBlend(duration: TimeInterval, next: (pos: Int, index: Int)) {
         guard let old = player,
-              let incoming = try? AVAudioPlayer(contentsOf: tracks[next.index].url) else { return }
+              let incoming = try? MishFXPlayer(contentsOf: tracks[next.index].url) else { return }
 
         incoming.prepareToPlay()
         old.delegate = nil          // the old song ending must not trigger next()
@@ -807,7 +913,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
         plan: MishTransitionPlan,
         bpm: Double,
         next: (pos: Int, index: Int),
-        from p: AVAudioPlayer
+        from p: MishFXPlayer
     ) {
         guard let url = currentTrack?.url else { return }
 
@@ -1065,7 +1171,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
     }
 
     // A track finished by itself
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    func fxPlayerDidFinishPlaying(_ player: MishFXPlayer, successfully flag: Bool) {
         DispatchQueue.main.async {
             guard flag else { return }
             if self.repeatMode == .one, let i = self.currentIndex {
@@ -1135,7 +1241,7 @@ func playTracks(_ list: [Track], startingAt track: Track? = nil) {
             MPMediaItemPropertyAlbumTitle: t.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: player?.currentTime ?? 0,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? playbackSpeed : 0.0
         ]
         if let image = t.artwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }

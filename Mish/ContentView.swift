@@ -255,6 +255,7 @@ struct ContentView: View {
     @EnvironmentObject private var themeStore: MishThemeStore
     @State private var showAppearanceSettings = false
     @State private var showThemeEditor = false
+    @State private var showAudioFX = false
     
 
 @State private var showBackgroundSettings = false
@@ -452,6 +453,8 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                                     withAnimation(.easeInOut(duration: 0.28)) {
                                         tab = .queue
                                     }
+                                }, onShowAudioFX: {
+                                    showAudioFX = true
                                 })
                                 .environmentObject(lyricsModel)
                 
@@ -525,6 +528,10 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
         .sheet(isPresented: $showAppearanceSettings) {
             AppearanceSettingsView()
                 .environmentObject(settings)
+        }
+        .sheet(isPresented: $showAudioFX) {
+            MishAudioFXView()
+                .environmentObject(player)
         }
         .sheet(isPresented: $showThemeEditor) {
             MishThemeEditorView()
@@ -654,6 +661,11 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                     showAppearanceSettings = true
                 } label: {
                     Label("Appearance", systemImage: "paintpalette")
+                }
+                Button {
+                    showAudioFX = true
+                } label: {
+                    Label("Audio FX", systemImage: "slider.vertical.3")
                 }
                 Button {
                     if discordStarted {
@@ -826,6 +838,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var lyricsModel: LyricsModel
     var onShowLyrics: () -> Void = {}
     var onShowQueue: () -> Void = {}
+    var onShowAudioFX: () -> Void = {}
     @State private var liked = false
     @State private var scrubbing = false
     @EnvironmentObject private var settings: MishSettings
@@ -925,6 +938,7 @@ struct NowPlayingView: View {
                                 }
                                 seekBar
                                 controls
+                                audioFXRow
                                 lyricsPreview
                                 upNext
                             }
@@ -974,6 +988,9 @@ struct NowPlayingView: View {
 
                         controls
                             .padding(.top, 22)
+
+                        audioFXRow
+                            .padding(.top, 12)
 
                         appleMusicUpNext
                             .padding(.top, 14)
@@ -1632,6 +1649,54 @@ struct NowPlayingView: View {
             controlButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat", size: 20,
                           color: player.repeatMode == .off ? (appleMusicLayout ? .white : mainText) : .mishGreen) { player.cycleRepeat() }
         }
+    }
+
+    private var fxSummary: String {
+        var parts: [String] = []
+        if abs(player.playbackSpeed - 1) > 0.001 {
+            let speed = player.playbackSpeed
+            let isTenth = abs(speed * 10 - (speed * 10).rounded()) < 0.001
+            parts.append(isTenth ? String(format: "%.1f×", speed) : String(format: "%.2f×", speed))
+        }
+        if abs(player.pitchSemitones) > 0.01 {
+            parts.append(String(format: "%+.1f st", player.pitchSemitones))
+        }
+        if player.eqEnabled && player.eqBands.contains(where: { abs($0) >= 0.05 }) {
+            parts.append("EQ")
+        }
+        return parts.isEmpty ? "Audio FX" : parts.joined(separator: " · ")
+    }
+
+    private var audioFXRow: some View {
+        Button(action: onShowAudioFX) {
+            HStack(spacing: 6) {
+                Image(systemName: "slider.vertical.3")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(fxSummary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                player.isAudioFXActive
+                    ? (specialMode ? Color.black : Color.mishGreen)
+                    : mainText.opacity(0.85)
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                Capsule().fill(specialMode ? Color.black.opacity(0.08) : Color.white.opacity(0.12))
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    specialMode ? Color.black.opacity(0.15) : Color.white.opacity(0.16),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Audio FX")
+        .frame(maxWidth: .infinity)
     }
 
     private func controlButton(icon: String, size: CGFloat, color: Color? = nil,

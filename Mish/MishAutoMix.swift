@@ -212,7 +212,7 @@ final class MishAutoMix {
     private var scratch: MishScratchEngine?
     private var clock: Timer?
     private var pending: DispatchWorkItem?
-    private var fading: AVAudioPlayer?
+    private var fading: MishFXPlayer?
 
     var isActive: Bool {
         engine != nil || scratch != nil || fading != nil || clock != nil || pending != nil
@@ -297,7 +297,7 @@ final class MishAutoMix {
 
     /// Starts `incoming` silent and fades the two against each other. The caller keeps `incoming`
     /// as the current player; AutoMix keeps `outgoing` alive just long enough to finish its fade.
-    func crossfade(from outgoing: AVAudioPlayer, to incoming: AVAudioPlayer, duration: TimeInterval) -> Bool {
+    func crossfade(from outgoing: MishFXPlayer, to incoming: MishFXPlayer, duration: TimeInterval) -> Bool {
         incoming.volume = 0
         guard incoming.play() else { return false }
 
