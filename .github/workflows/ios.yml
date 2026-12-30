@@ -19,6 +19,17 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Select Xcode 26
+        run: |
+          for app in Xcode_26.3 Xcode_26.2 Xcode_26.1.1 Xcode_26.0.1 Xcode_26; do
+            if [ -d "/Applications/$app.app" ]; then
+              sudo xcode-select -s "/Applications/$app.app"
+              break
+            fi
+          done
+          xcodebuild -version
+          xcodebuild -version | grep -q "Xcode 26" || { echo "Xcode 26 is not installed on this runner"; exit 1; }
+
       - name: Generate Mish.xcodeproj
         run: xcodegen generate
 
