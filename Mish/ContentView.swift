@@ -285,6 +285,27 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
         specialArtistModesEnabled && player.isUnderscoresMode
     }
 
+    /// True on the Playing tab when the full-screen art layout is active.
+    /// The art then starts at the very top of the screen, under the clock and
+    /// the mish bar, and the bar floats on top of the art.
+    private var playingFullBleed: Bool {
+        guard tab == .playing,
+              !player.tracks.isEmpty,
+              let track = player.currentTrack,
+              track.artwork != nil,
+              !player.isUnderscoresMode,
+              !player.isSmilePlusMode,
+              !(specialArtistModesEnabled && player.isJaneRemoverMode),
+              !isBeautySleepTrack,
+              !isDoItTrack,
+              settings.baseTheme != .amoled,
+              themeStore.activeTheme.backgroundImageFilename == nil,
+              settings.layout == .classic else {
+            return false
+        }
+        return true
+    }
+
     private static var underscoresBackground: UIImage? {
         guard let url = Bundle.main.url(
             forResource: "IMG_0451",
@@ -409,7 +430,9 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                 
                 
             VStack(spacing: 0) {
-                topBar
+                if !playingFullBleed {
+                    topBar
+                }
 
                 
                 ZStack {
@@ -424,6 +447,10 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                                 NowPlayingView(onShowLyrics: {
                                     withAnimation(.easeInOut(duration: 0.28)) {
                                         tab = .lyrics
+                                    }
+                                }, onShowQueue: {
+                                    withAnimation(.easeInOut(duration: 0.28)) {
+                                        tab = .queue
                                     }
                                 })
                                 .environmentObject(lyricsModel)
@@ -459,9 +486,15 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
                     .spring(response: 0.34, dampingFraction: 0.88),
                     value: tab
                 )
+                .ignoresSafeArea(edges: playingFullBleed ? .top : [])
                 bottomNav
             }
             .foregroundStyle(mainColor)
+            .overlay(alignment: .top) {
+                if playingFullBleed {
+                    topBar
+                }
+            }
             .id(themeStore.paletteRevision)
         }
         .preferredColorScheme(specialMode ? .light : .dark)
@@ -805,6 +838,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var player: PlayerModel
     @EnvironmentObject var lyricsModel: LyricsModel
     var onShowLyrics: () -> Void = {}
+    var onShowQueue: () -> Void = {}
     @State private var liked = false
     @State private var scrubbing = false
     @EnvironmentObject private var settings: MishSettings
@@ -927,34 +961,51 @@ struct NowPlayingView: View {
     private var appleMusicPlayer: some View {
         GeometryReader { geo in
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    appleMusicArtwork(
-                        height: min(geo.size.width, geo.size.height * 0.46)
-                    )
-
-                    VStack(spacing: 18) {
-                        trackInfo
-                        seekBar
-                        appleMusicLyrics
-                        controls
-                        upNext
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .bottomLeading) {
+                        appleMusicArtwork(
+                            height: max(geo.size.height * 0.56, 280)
+                        )
+                        appleMusicLyricLine
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 30)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 6)
-                    .padding(.bottom, 14)
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        appleMusicTitleRow
+                            .padding(.top, 12)
+
+                        Text(subtitle)
+                            .font(.system(size: 13))
+                            .foregroundStyle(secondaryText)
+                            .lineLimit(1)
+                            .padding(.top, 4)
+
+                        seekBar
+                            .padding(.top, 22)
+
+                        controls
+                            .padding(.top, 26)
+
+                        upNext
+                            .padding(.top, 26)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 16)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// Static album art, full width, fading into the blurred gradient below.
+    /// Static album art that fills the top of the screen, edge to edge, and
+    /// fades into the blurred gradient below.
     @ViewBuilder
     private func appleMusicArtwork(height: CGFloat) -> some View {
         if let image = player.currentTrack?.artwork {
             Color.clear
                 .frame(maxWidth: .infinity)
-                .frame(height: max(height, 160))
+                .frame(height: height)
                 .overlay {
                     Image(uiImage: image)
                         .resizable()
@@ -963,66 +1014,94 @@ struct NowPlayingView: View {
                 .clipped()
                 .overlay(alignment: .bottom) {
                     LinearGradient(
-                        colors: [
-                            Color.black.opacity(0),
-                            Color.black.opacity(0.28)
+                        stops: [
+                            .init(color: Color.black.opacity(0), location: 0.0),
+                            .init(color: Color.black.opacity(0.10), location: 0.45),
+                            .init(color: Color.black.opacity(0.55), location: 1.0)
                         ],
-                        startPoint: .center,
+                        startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 110)
+                    .frame(height: height * 0.42)
                     .allowsHitTesting(false)
                 }
         }
     }
 
-    /// Synced lyrics in the middle of the screen, Apple Music style:
-    /// the current line is big and bold, the next line is dimmer.
+    /// Current synced line, sitting over the lower part of the art.
     /// Tap it to open the full Lyrics tab.
-    private var appleMusicLyrics: some View {
+    private var appleMusicLyricLine: some View {
         Button(action: onShowLyrics) {
-            Group {
-                if !lyricsModel.syncedLines.isEmpty {
-                    VStack(spacing: 5) {
-                        Text(currentSyncedLine ?? "♪")
-                            .font(.system(size: 22, weight: .bold))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                            .contentTransition(.opacity)
-
-                        if let next = nextSyncedLine {
-                            Text(next)
-                                .font(.system(size: 16, weight: .semibold))
-                                .opacity(0.55)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(1)
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.2), value: syncedLyricIndex)
-                } else if let lyrics = lyricsModel.lyrics {
-                    Text(lyrics)
-                        .font(.system(size: 15, weight: .medium))
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(4)
-                        .lineLimit(3)
-                } else if lyricsModel.isLoading {
-                    ProgressView("Finding lyrics…")
-                        .font(.system(size: 13))
-                } else {
-                    Text(lyricsModel.errorMessage ?? "Lyrics will appear here.")
-                        .font(.system(size: 13))
-                        .multilineTextAlignment(.center)
-                        .opacity(0.75)
-                }
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 96)
-            .contentShape(Rectangle())
+            Text(appleMusicLyricText)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: syncedLyricIndex)
+                .mishOnArtText()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 24, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens full lyrics")
+    }
+
+    private var appleMusicLyricText: String {
+        if let line = currentSyncedLine { return line }
+        if let lyrics = lyricsModel.lyrics {
+            let firstLine = lyrics
+                .split(whereSeparator: { $0.isNewline })
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty }
+            return firstLine ?? ""
+        }
+        return lyricsModel.isLoading ? "Finding lyrics…" : ""
+    }
+
+    /// Title on the left, heart and "..." on the right, like the mockup.
+    private var appleMusicTitleRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(player.currentTrack?.title ?? "Nothing playing")
+                .font(.system(size: 25, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 4)
+
+            Button { liked.toggle() } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(liked ? Color.mishGreen : Color.white.opacity(0.9))
+                    .frame(width: 40, height: 40)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(liked ? "Unlike" : "Like")
+
+            Menu {
+                Button {
+                    onShowLyrics()
+                } label: {
+                    Label("Open lyrics", systemImage: "text.quote")
+                }
+                Button {
+                    onShowQueue()
+                } label: {
+                    Label("Open queue", systemImage: "list.bullet")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.white.opacity(0.16)))
+            }
+            .accessibilityLabel("More")
+        }
     }
 
     
@@ -1453,9 +1532,9 @@ struct NowPlayingView: View {
     private var controls: some View {
         HStack {
             controlButton(icon: "shuffle", size: 20,
-                          color: player.shuffleOn ? .mishGreen : mainText) { player.shuffleOn.toggle() }
+                          color: player.shuffleOn ? .mishGreen : (appleMusicLayout ? .white : mainText)) { player.shuffleOn.toggle() }
             Spacer()
-            controlButton(icon: "backward.fill", size: 22) { player.previous() }
+            controlButton(icon: "backward.fill", size: 22, color: appleMusicLayout ? .white : nil) { player.previous() }
             Spacer()
             Button {
                 player.togglePlay()
@@ -1468,10 +1547,10 @@ struct NowPlayingView: View {
             }
             .buttonStyle(MishGlossyButtonStyle())
             Spacer()
-            controlButton(icon: "forward.fill", size: 22) { player.next() }
+            controlButton(icon: "forward.fill", size: 22, color: appleMusicLayout ? .white : nil) { player.next() }
             Spacer()
             controlButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat", size: 20,
-                          color: player.repeatMode == .off ? mainText : .mishGreen) { player.cycleRepeat() }
+                          color: player.repeatMode == .off ? (appleMusicLayout ? .white : mainText) : .mishGreen) { player.cycleRepeat() }
         }
     }
 
