@@ -73,6 +73,7 @@ fun MainScreen(vm: PlayerViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var showThemeEditor by remember { mutableStateOf(false) }
     var showDownload by remember { mutableStateOf(false) }
+    var showAudioFX by remember { mutableStateOf(false) }
 
     val pickFolder = rememberFolderPicker { uri, flags -> vm.addFolder(uri, flags) }
     val pickFiles = rememberAudioFilesPicker { uris, flags -> vm.addFiles(uris, flags) }
@@ -113,6 +114,7 @@ fun MainScreen(vm: PlayerViewModel) {
                 onThemeEditor = { showThemeEditor = true },
                 onSettings = { showSettings = true },
                 onDownload = { showDownload = true },
+                onAudioFX = { showAudioFX = true },
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
@@ -123,7 +125,11 @@ fun MainScreen(vm: PlayerViewModel) {
                             LibraryScreen(vm)
                         }
                     }
-                    MishTab.PLAYING -> NowPlayingScreen(vm, onShowLyrics = { tab = MishTab.LYRICS })
+                    MishTab.PLAYING -> NowPlayingScreen(
+                        vm,
+                        onShowLyrics = { tab = MishTab.LYRICS },
+                        onShowAudioFX = { showAudioFX = true },
+                    )
                     MishTab.QUEUE -> QueueScreen(vm)
                     MishTab.LYRICS -> LyricsScreen(vm)
                     MishTab.ABOUT -> AboutScreen(vm)
@@ -137,6 +143,7 @@ fun MainScreen(vm: PlayerViewModel) {
     if (showSettings) SettingsSheet(vm) { showSettings = false }
     if (showThemeEditor) ThemeEditorSheet(vm) { showThemeEditor = false }
     if (showDownload) DownloadSheet(vm) { showDownload = false }
+    if (showAudioFX) AudioFXSheet(vm) { showAudioFX = false }
 }
 
 @Composable
@@ -148,6 +155,7 @@ private fun TopBar(
     onThemeEditor: () -> Unit,
     onSettings: () -> Unit,
     onDownload: () -> Unit,
+    onAudioFX: () -> Unit,
 ) {
     val main = LocalMishMain.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -176,6 +184,10 @@ private fun TopBar(
                 DropdownMenuItem(
                     text = { Text("Appearance") },
                     onClick = { menuOpen = false; onAppearance() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Audio FX") },
+                    onClick = { menuOpen = false; onAudioFX() },
                 )
                 DropdownMenuItem(
                     text = { Text(if (vm.discordEnabled) "Disconnect Discord" else "Connect Discord") },

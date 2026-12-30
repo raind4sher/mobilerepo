@@ -36,6 +36,7 @@ import dev.mish.player.TransitionStyle
 import dev.mish.player.audio.AudioSession
 import dev.mish.player.audio.AutoMixEngine
 import dev.mish.player.audio.AutoMixRouter
+import dev.mish.player.audio.MishAudioFX
 import dev.mish.player.audio.MishBeatDetector
 import dev.mish.player.audio.MishScratchEngine
 import dev.mish.player.audio.SpectrumTap
@@ -58,7 +59,10 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -111,6 +115,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var repeatMode by mutableStateOf(RepeatMode.OFF)
         private set
+
+    // MARK: - Audio FX (saved between launches)
+    var eqEnabled by mutableStateOf(prefs.getBoolean("audioFxEqEnabled", true))
+        private set
+    var eqBands by mutableStateOf(loadEqBands())
+        private set
+    var playbackSpeed by mutableStateOf(
+        prefs.getFloat("audioFxSpeed", 1f).coerceIn(MishAudioFX.MIN_SPEED, MishAudioFX.MAX_SPEED)
+    )
+        private set
+    var pitchSemitones by mutableStateOf(
+        prefs.getFloat("audioFxPitch", 0f).coerceIn(MishAudioFX.MIN_PITCH, MishAudioFX.MAX_PITCH)
+    )
+        private set
+
+    /** True when speed, pitch or any EQ band is not flat. */
+    val isAudioFXActive: Boolean
+        get() = abs(playbackSpeed - 1f) > 0.001f ||
+            abs(pitchSemitones) > 0.01f ||
+            (eqEnabled && eqBands.any { abs(it) >= 0.05f })
 
     var roots by mutableStateOf<List<String>>(emptyList())
         private set
@@ -233,6 +257,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        MishAudioFX.processor.setBands(eqBands, eqEnabled)
         loadLibraryState()
         restorePlaylists()
         connectController()
@@ -285,6 +310,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             controller = c
             c.addListener(playerListener)
             c.repeatMode = exoRepeat(repeatMode)
+            applyPlaybackParameters(c)
             if (c.mediaItemCount > 0) {
                 val list = (0 until c.mediaItemCount).mapNotNull { i ->
                     c.getMediaItemAt(i).mediaId.let { id -> tracks.firstOrNull { it.id == id } }
@@ -352,6 +378,87 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // MARK: - Audio FX
+
+    private fun loadEqBands(): FloatArray {
+        val saved = prefs.getString("audioFxEqBands", null) ?: return MishAudioFX.flat()
+        val parts = saved.split(",").mapNotNull { it.trim().toFloatOrNull() }
+        if (parts.size != MishAudioFX.bandCount) return MishAudioFX.flat()
+        return parts.toFloatArray()
+    }
+
+    private fun pitchFactor(): Float = 2.0.pow(pitchSemitones / 12.0).toFloat()
+
+    private fun fxPlaybackParameters(): PlaybackParameters =
+        PlaybackParameters(
+            playbackSpeed.coerceIn(MishAudioFX.MIN_SPEED, MishAudioFX.MAX_SPEED),
+            pitchFactor(),
+        )
+
+    /** Applies the current speed and pitch, unless a scratch or AutoMix transition is using them. */
+    private fun applyPlaybackParameters(c: MediaController) {
+        if (isScratching || autoMixActive) return
+        runCatching { c.playbackParameters = fxPlaybackParameters() }
+    }
+
+    fun setSpeed(value: Float) {
+        val clamped = value.coerceIn(MishAudioFX.MIN_SPEED, MishAudioFX.MAX_SPEED)
+        val rounded = (clamped * 20f).roundToInt() / 20f
+        if (rounded == playbackSpeed) return
+        playbackSpeed = rounded
+        prefs.edit().putFloat("audioFxSpeed", rounded).apply()
+        controller?.let { applyPlaybackParameters(it) }
+    }
+
+    fun setPitch(semitones: Float) {
+        val clamped = semitones.coerceIn(MishAudioFX.MIN_PITCH, MishAudioFX.MAX_PITCH)
+        if (clamped == pitchSemitones) return
+        pitchSemitones = clamped
+        prefs.edit().putFloat("audioFxPitch", clamped).apply()
+        controller?.let { applyPlaybackParameters(it) }
+    }
+
+    fun setEQEnabled(on: Boolean) {
+        if (on == eqEnabled) return
+        eqEnabled = on
+        prefs.edit().putBoolean("audioFxEqEnabled", on).apply()
+        MishAudioFX.processor.setBands(eqBands, on)
+    }
+
+    fun setEQBand(index: Int, gain: Float) {
+        if (index !in eqBands.indices) return
+        val clamped = gain.coerceIn(-MishAudioFX.MAX_GAIN, MishAudioFX.MAX_GAIN)
+        if (clamped == eqBands[index]) return
+        val next = eqBands.copyOf()
+        next[index] = clamped
+        setEQBands(next)
+    }
+
+    fun setEQBands(gains: FloatArray) {
+        if (gains.size != MishAudioFX.bandCount) return
+        val next = FloatArray(MishAudioFX.bandCount) {
+            gains[it].coerceIn(-MishAudioFX.MAX_GAIN, MishAudioFX.MAX_GAIN)
+        }
+        eqBands = next
+        prefs.edit().putString("audioFxEqBands", next.joinToString(",")).apply()
+        MishAudioFX.processor.setBands(next, eqEnabled)
+    }
+
+    fun resetAudioFX() {
+        playbackSpeed = 1f
+        pitchSemitones = 0f
+        eqEnabled = true
+        eqBands = MishAudioFX.flat()
+        prefs.edit()
+            .putFloat("audioFxSpeed", 1f)
+            .putFloat("audioFxPitch", 0f)
+            .putBoolean("audioFxEqEnabled", true)
+            .putString("audioFxEqBands", eqBands.joinToString(","))
+            .apply()
+        MishAudioFX.processor.setBands(eqBands, true)
+        controller?.let { applyPlaybackParameters(it) }
+    }
+
     // MARK: - Queue / playback
 
     private fun mediaItem(track: Track): MediaItem {
@@ -410,8 +517,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         queueTracks = ordered
         currentQueueIndex = index.coerceIn(0, max(ordered.lastIndex, 0))
         c.setMediaItems(ordered.map { mediaItem(it) }, currentQueueIndex, positionMs.coerceAtLeast(0L))
-        runCatching { c.playbackParameters = PlaybackParameters(1f, 1f) }
         c.volume = 1f
+        applyPlaybackParameters(c)
         c.prepare()
         if (autoPlay) c.play()
     }
@@ -1541,7 +1648,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         autoMixArmedId = null
         controller?.let { c ->
             c.volume = 1f
-            runCatching { c.playbackParameters = PlaybackParameters(1f, 1f) }
+            applyPlaybackParameters(c)
         }
     }
 
@@ -1575,14 +1682,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     var t = 0L
                     while (t < total) {
                         val frac = t.toFloat() / total
-                        val speed = (1f - 0.9f * frac).coerceAtLeast(0.1f)
-                        runCatching { c.playbackParameters = PlaybackParameters(speed, 1f) }
+                        val speed = (playbackSpeed * (1f - 0.9f * frac)).coerceAtLeast(0.1f)
+                        runCatching { c.playbackParameters = PlaybackParameters(speed, pitchFactor()) }
                         delay(30)
                         t += 30
                     }
                     c.volume = 0f
                     c.seekToNextMediaItem()
-                    runCatching { c.playbackParameters = PlaybackParameters(1f, 1f) }
+                    runCatching { c.playbackParameters = fxPlaybackParameters() }
                     delay(40)
                     c.volume = 1f
                 }
@@ -1605,7 +1712,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         } finally {
             autoMixActive = false
-            runCatching { c.playbackParameters = PlaybackParameters(1f, 1f) }
+            applyPlaybackParameters(c)
             c.volume = 1f
         }
     }

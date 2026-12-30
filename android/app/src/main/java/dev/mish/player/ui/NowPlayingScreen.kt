@@ -83,7 +83,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 @Composable
-fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit) {
+fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit, onShowAudioFX: () -> Unit = {}) {
     val track = vm.currentTrack
     if (track == null) {
         Column(
@@ -125,6 +125,7 @@ fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit) {
         }
         SeekBar(vm, secondary)
         Controls(vm)
+        AudioFXPill(vm, onShowAudioFX)
         LyricsPreviewCard(vm, onShowLyrics)
         UpNextSection(vm)
     }
