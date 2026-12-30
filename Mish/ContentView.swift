@@ -964,7 +964,7 @@ struct NowPlayingView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
                         appleMusicArtwork(
-                            height: max(geo.size.height * 0.56, 280)
+                            height: max(geo.size.height * 0.54, 280)
                         )
                         appleMusicLyricLine
                             .padding(.horizontal, 24)
@@ -973,7 +973,7 @@ struct NowPlayingView: View {
 
                     VStack(alignment: .leading, spacing: 0) {
                         appleMusicTitleRow
-                            .padding(.top, 12)
+                            .padding(.top, 8)
 
                         Text(subtitle)
                             .font(.system(size: 13))
@@ -982,16 +982,16 @@ struct NowPlayingView: View {
                             .padding(.top, 4)
 
                         seekBar
-                            .padding(.top, 22)
+                            .padding(.top, 18)
 
                         controls
-                            .padding(.top, 26)
+                            .padding(.top, 22)
 
-                        upNext
-                            .padding(.top, 26)
+                        appleMusicUpNext
+                            .padding(.top, 14)
                     }
                     .padding(.horizontal, 22)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 8)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1058,6 +1058,87 @@ struct NowPlayingView: View {
             return firstLine ?? ""
         }
         return lyricsModel.isLoading ? "Finding lyrics…" : ""
+    }
+
+    /// One-line "UP NEXT:" row between the controls and the bottom nav.
+    @ViewBuilder
+    private var appleMusicUpNext: some View {
+        if let next = player.upNext.first {
+            HStack(spacing: 10) {
+                Text("UP NEXT:")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .fixedSize()
+
+                Button {
+                    if let i = player.tracks.firstIndex(of: next) {
+                        player.play(index: i)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Group {
+                            if let art = next.artwork {
+                                Image(uiImage: art)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Color.white.opacity(0.12)
+                            }
+                        }
+                        .frame(width: 34, height: 34)
+                        .clipShape(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+
+                        (
+                            Text(next.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                            + Text(" · " + next.artist)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.white.opacity(0.6))
+                        )
+                        .lineLimit(1)
+
+                        Spacer(minLength: 6)
+
+                        if next.duration > 0 {
+                            Text(formatTime(next.duration))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.55))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Menu {
+                    ForEach(player.upNext.prefix(6)) { t in
+                        Button {
+                            if let i = player.tracks.firstIndex(of: t) {
+                                player.play(index: i)
+                            }
+                        } label: {
+                            Text("\(t.title) — \(t.artist)")
+                        }
+                    }
+                    Divider()
+                    Button {
+                        onShowQueue()
+                    } label: {
+                        Label("Open queue", systemImage: "list.bullet")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.8))
+                        .frame(width: 28, height: 34)
+                }
+                .accessibilityLabel("Up next options")
+            }
+            .padding(.vertical, 4)
+        }
     }
 
     /// Title on the left, heart and "..." on the right, like the mockup.
