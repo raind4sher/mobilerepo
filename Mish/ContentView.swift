@@ -244,6 +244,8 @@ struct ContentView: View {
     @State private var importFolder = true
     @AppStorage("mishSpecialArtistModesEnabled")
     private var specialArtistModesEnabled = true
+    @AppStorage("mishSmilePlusWallEnabled")
+    private var smilePlusWallEnabled = true
     @AppStorage("mishAlbumBlurEnabled")
     private var albumBlurEnabled = true
     @AppStorage("mishAlbumBlurRadius")
@@ -295,7 +297,7 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
               let track = player.currentTrack,
               track.artwork != nil,
               !player.isUnderscoresMode,
-              !player.isSmilePlusMode,
+              !(smilePlusWallEnabled && player.isSmilePlusMode),
               !(specialArtistModesEnabled && player.isJaneRemoverMode),
               !isBeautySleepTrack,
               !isDoItTrack,
@@ -364,7 +366,7 @@ private let discordTick = Timer.publish(every: 0.1, on: .main, in: .common).auto
 
     var body: some View {
         ZStack {
-            if player.isSmilePlusMode {
+            if smilePlusWallEnabled && player.isSmilePlusMode {
                 SmilePlusAlbumWall(
                     artwork: player.currentTrack?.artwork,
                     bpm: player.estimatedBPM,
@@ -852,6 +854,8 @@ struct NowPlayingView: View {
     private var specialMode: Bool { player.isUnderscoresMode }
         @AppStorage("mishSpecialArtistModesEnabled")
     private var specialArtistModesEnabled = true
+    @AppStorage("mishSmilePlusWallEnabled")
+    private var smilePlusWallEnabled = true
     private var isDoItTrack: Bool {
         guard specialArtistModesEnabled,
               let track = player.currentTrack else {
@@ -886,7 +890,7 @@ struct NowPlayingView: View {
         guard let track = player.currentTrack,
               track.artwork != nil,
               !specialMode,
-              !player.isSmilePlusMode,
+              !(smilePlusWallEnabled && player.isSmilePlusMode),
               !(specialArtistModesEnabled && player.isJaneRemoverMode),
               !isBeautySleepTrack,
               !isDoItTrack,
@@ -1890,6 +1894,9 @@ private struct BackgroundSettingsView: View {
     @AppStorage("mishSpecialArtistModesEnabled")
     private var specialArtistModesEnabled = true
 
+    @AppStorage("mishSmilePlusWallEnabled")
+    private var smilePlusWallEnabled = true
+
     var body: some View {
         NavContainer {
             Form {
@@ -1930,6 +1937,17 @@ private struct BackgroundSettingsView: View {
                 
                     Text(
                         "Controls the special Underscores and Jane Remover backgrounds."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    Toggle(
+                        "Smile Plus album wall",
+                        isOn: $smilePlusWallEnabled
+                    )
+
+                    Text(
+                        "Scrolling album art wall on SMILE! :D plus+. Turn off to use the normal album art background."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)

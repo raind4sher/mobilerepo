@@ -185,7 +185,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         get() = hasActivePlayback && currentTrack?.artist?.trim()?.equals("Jane Remover", ignoreCase = true) == true
 
     val isSmilePlusMode: Boolean
-        get() = hasActivePlayback && currentTrack?.album?.trim()?.equals("SMILE! :D plus+", ignoreCase = true) == true
+        get() = settings.smilePlusWallEnabled && hasActivePlayback && currentTrack?.album?.trim()?.equals("SMILE! :D plus+", ignoreCase = true) == true
 
     val queue: List<Track>
         get() = queueTracks

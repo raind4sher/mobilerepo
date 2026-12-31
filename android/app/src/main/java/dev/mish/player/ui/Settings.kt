@@ -162,6 +162,13 @@ fun SettingsSheet(vm: PlayerViewModel, onDismiss: () -> Unit) {
                         settings.specialArtistModes,
                         { settings.specialArtistModes = it },
                     )
+                    Spacer(Modifier.height(8.dp))
+                    ToggleRow(
+                        "Smile Plus album wall",
+                        "Scrolling album art wall on SMILE! :D plus+. Turn off to use the normal album art background.",
+                        settings.smilePlusWallEnabled,
+                        { settings.smilePlusWallEnabled = it },
+                    )
                 }
 
                 SettingsSection("Reset") {

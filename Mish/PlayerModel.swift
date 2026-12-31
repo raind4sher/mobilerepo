@@ -91,7 +91,10 @@ final class PlayerModel: NSObject, ObservableObject, MishFXPlayerDelegate {
 }
 
     var isSmilePlusMode: Bool {
-    guard hasActivePlayback,
+    let defaults = UserDefaults.standard
+    let wallOn = (defaults.object(forKey: "mishSmilePlusWallEnabled") as? Bool) ?? true
+    guard wallOn,
+          hasActivePlayback,
           let album = currentTrack?.album else {
         return false
     }

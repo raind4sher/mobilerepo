@@ -59,6 +59,11 @@ class SettingsStore(context: Context) {
         get() = _specialArtistModes
         set(v) { _specialArtistModes = v; prefs.edit().putBoolean("specialArtistModes", v).apply() }
 
+    private var _smilePlusWallEnabled by mutableStateOf(prefs.getBoolean("smilePlusWallEnabled", true))
+    var smilePlusWallEnabled: Boolean
+        get() = _smilePlusWallEnabled
+        set(v) { _smilePlusWallEnabled = v; prefs.edit().putBoolean("smilePlusWallEnabled", v).apply() }
+
     private var _autoMixEnabled by mutableStateOf(prefs.getBoolean("automixEnabled", false))
     var autoMixEnabled: Boolean
         get() = _autoMixEnabled
