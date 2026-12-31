@@ -87,8 +87,25 @@ fun MainScreen(vm: PlayerViewModel) {
             track?.title?.trim().equals("Beauty Sleep", ignoreCase = true) &&
             track?.artist?.trim().equals("Jane Remover", ignoreCase = true)
         val specialUnderscores = vm.isSpecialUnderscores
+        val fullBleed = tab == MishTab.PLAYING && vm.isFullBleedPlayer
+        val fullBleedArt = if (fullBleed) track?.artwork else null
+
+        val topBar: @Composable () -> Unit = {
+            TopBar(
+                vm = vm,
+                onAddFolder = pickFolder,
+                onAddFiles = pickFiles,
+                onAppearance = { showAppearance = true },
+                onThemeEditor = { showThemeEditor = true },
+                onSettings = { showSettings = true },
+                onDownload = { showDownload = true },
+                onAudioFX = { showAudioFX = true },
+            )
+        }
 
         when {
+            fullBleedArt != null -> StaticArtworkBackground(fullBleedArt, Modifier.fillMaxSize())
+
             vm.isSmilePlusMode -> SmilePlusAlbumWall(track?.artwork, vm.estimatedBPM, vm.beatIntensity, Modifier.fillMaxSize())
 
             isBeautySleep -> {
@@ -106,16 +123,7 @@ fun MainScreen(vm: PlayerViewModel) {
         }
 
         Column(Modifier.fillMaxSize()) {
-            TopBar(
-                vm = vm,
-                onAddFolder = pickFolder,
-                onAddFiles = pickFiles,
-                onAppearance = { showAppearance = true },
-                onThemeEditor = { showThemeEditor = true },
-                onSettings = { showSettings = true },
-                onDownload = { showDownload = true },
-                onAudioFX = { showAudioFX = true },
-            )
+            if (!fullBleed) topBar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
                     MishTab.LIBRARY -> {
@@ -129,13 +137,21 @@ fun MainScreen(vm: PlayerViewModel) {
                         vm,
                         onShowLyrics = { tab = MishTab.LYRICS },
                         onShowAudioFX = { showAudioFX = true },
+                        onShowQueue = { tab = MishTab.QUEUE },
                     )
                     MishTab.QUEUE -> QueueScreen(vm)
                     MishTab.LYRICS -> LyricsScreen(vm)
                     MishTab.ABOUT -> AboutScreen(vm)
                 }
             }
-            BottomNav(tab) { tab = it }
+            BottomNav(tab, transparent = fullBleed) { tab = it }
+        }
+
+        // Full-bleed player: the mish bar floats over the album art.
+        if (fullBleed) {
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                topBar()
+            }
         }
     }
 
@@ -215,7 +231,7 @@ private fun TopBar(
 }
 
 @Composable
-private fun BottomNav(current: MishTab, onSelect: (MishTab) -> Unit) {
+private fun BottomNav(current: MishTab, transparent: Boolean = false, onSelect: (MishTab) -> Unit) {
     val special = LocalMishMain.current == Color.Black
     Row(
         modifier = Modifier
@@ -223,8 +239,10 @@ private fun BottomNav(current: MishTab, onSelect: (MishTab) -> Unit) {
             .padding(horizontal = 12.dp)
             .padding(top = 8.dp, bottom = 6.dp)
             .fillMaxWidth()
-            .mishGlass(corner = 24.dp)
-            .padding(5.dp),
+            .then(
+                if (transparent) Modifier
+                else Modifier.mishGlass(corner = 24.dp).padding(5.dp)
+            ),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (item in MishTab.entries) {
@@ -238,8 +256,15 @@ private fun BottomNav(current: MishTab, onSelect: (MishTab) -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(17.dp))
-                    .background(if (selected) Color.White.copy(alpha = if (special) 0.14f else 0.16f) else Color.Transparent)
-                    .border(1.dp, if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent, RoundedCornerShape(17.dp))
+                    .background(
+                        if (!transparent && selected) Color.White.copy(alpha = if (special) 0.14f else 0.16f)
+                        else Color.Transparent
+                    )
+                    .border(
+                        1.dp,
+                        if (!transparent && selected) Color.White.copy(alpha = 0.24f) else Color.Transparent,
+                        RoundedCornerShape(17.dp),
+                    )
                     .clickable { onSelect(item) }
                     .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

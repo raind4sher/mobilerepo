@@ -187,6 +187,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val isSmilePlusMode: Boolean
         get() = settings.smilePlusWallEnabled && hasActivePlayback && currentTrack?.album?.trim()?.equals("SMILE! :D plus+", ignoreCase = true) == true
 
+    private fun currentTrackIs(title: String, artist: String): Boolean {
+        val t = currentTrack ?: return false
+        return settings.specialArtistModes &&
+            t.title.trim().equals(title, ignoreCase = true) &&
+            t.artist.trim().equals(artist, ignoreCase = true)
+    }
+
+    /**
+     * True when the Playing tab uses the full-bleed Apple Music style layout:
+     * static art at the top edge, lyrics over the art, controls below.
+     * Same conditions as the iOS playingFullBleed / appleMusicLayout.
+     */
+    val isFullBleedPlayer: Boolean
+        get() {
+            val track = currentTrack ?: return false
+            if (track.artwork == null) return false
+            if (settings.layout != dev.mish.player.MishLayoutStyle.CLASSIC) return false
+            if (settings.baseTheme == dev.mish.player.MishBaseTheme.AMOLED) return false
+            if (themeStore.activeTheme.backgroundImageFilename != null) return false
+            if (isUnderscoresMode) return false
+            if (settings.specialArtistModes && isJaneRemoverMode) return false
+            if (isSmilePlusMode) return false
+            if (currentTrackIs("Do It", "underscores")) return false
+            if (currentTrackIs("Beauty Sleep", "Jane Remover")) return false
+            return true
+        }
+
     val queue: List<Track>
         get() = queueTracks
 

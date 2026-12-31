@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -40,6 +43,9 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,12 +57,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,8 +74,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +95,12 @@ import kotlin.math.min
 import kotlin.math.sin
 
 @Composable
-fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit, onShowAudioFX: () -> Unit = {}) {
+fun NowPlayingScreen(
+    vm: PlayerViewModel,
+    onShowLyrics: () -> Unit,
+    onShowAudioFX: () -> Unit = {},
+    onShowQueue: () -> Unit = {},
+) {
     val track = vm.currentTrack
     if (track == null) {
         Column(
@@ -95,6 +112,10 @@ fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit, onShowAudioF
             Spacer(Modifier.height(6.dp))
             Text("Pick a song from Library", color = MishDim, fontSize = 12.sp)
         }
+        return
+    }
+    if (vm.isFullBleedPlayer) {
+        FullBleedPlayer(vm, track, onShowLyrics, onShowQueue, onShowAudioFX)
         return
     }
     val special = vm.isSpecialUnderscores
@@ -128,6 +149,286 @@ fun NowPlayingScreen(vm: PlayerViewModel, onShowLyrics: () -> Unit, onShowAudioF
         AudioFXPill(vm, onShowAudioFX)
         LyricsPreviewCard(vm, onShowLyrics)
         UpNextSection(vm)
+    }
+}
+
+// MARK: - Full-bleed player (same as the iOS Apple Music style layout)
+
+@Composable
+private fun FullBleedPlayer(
+    vm: PlayerViewModel,
+    track: Track,
+    onShowLyrics: () -> Unit,
+    onShowQueue: () -> Unit,
+    onShowAudioFX: () -> Unit,
+) {
+    val art = track.artwork ?: return
+    val secondary = Color(0xFFA7A8B3)
+    val subtitle = if (track.album == "Unknown Album" || track.album.isBlank()) track.artist else "${track.artist} · ${track.album}"
+    val scroll = rememberScrollState()
+    val topInset = with(LocalDensity.current) {
+        WindowInsets.statusBars.getTop(this).toDp()
+    }
+    val lyricText = remember(vm.lyrics.syncedLines, vm.currentTimeMs, vm.lyrics.lyrics, vm.lyrics.isLoading) {
+        fullBleedLyricText(vm)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val artHeight = maxOf(maxHeight * 0.54f - 34.dp, 240.dp)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll),
+        ) {
+            Spacer(Modifier.height(topInset))
+            Box(Modifier.fillMaxWidth().height(artHeight)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.White,
+                                        0.6f to Color.White,
+                                        0.82f to Color.White.copy(alpha = 0.55f),
+                                        1f to Color.Transparent,
+                                    )
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                ) {
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(artHeight * 0.45f)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0f), Color.Black.copy(alpha = 0.55f))
+                                )
+                            )
+                    )
+                }
+                Text(
+                    lyricText,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, bottom = 30.dp)
+                        .clickable { onShowLyrics() },
+                )
+            }
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp),
+            ) {
+                Spacer(Modifier.height(8.dp))
+                FullBleedTitleRow(vm, track, onShowLyrics, onShowQueue)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    subtitle,
+                    color = secondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(18.dp))
+                SeekBar(vm, secondary)
+                Spacer(Modifier.height(22.dp))
+                Controls(vm)
+                Spacer(Modifier.height(12.dp))
+                AudioFXPill(vm, onShowAudioFX)
+                Spacer(Modifier.height(14.dp))
+                FullBleedUpNext(vm, onShowQueue)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+private fun fullBleedLyricText(vm: PlayerViewModel): String {
+    val lyrics = vm.lyrics
+    val index = lyrics.syncedLines.indexOfLast { it.time <= vm.currentTimeMs / 1000.0 }
+    if (index >= 0) return lyrics.syncedLines[index].text.trim().ifEmpty { "♪" }
+    val first = lyrics.lyrics
+        ?.lineSequence()
+        ?.map { it.trim() }
+        ?.firstOrNull { it.isNotEmpty() }
+    if (first != null) return first
+    return if (lyrics.isLoading) "Finding lyrics…" else ""
+}
+
+@Composable
+private fun FullBleedTitleRow(
+    vm: PlayerViewModel,
+    track: Track,
+    onShowLyrics: () -> Unit,
+    onShowQueue: () -> Unit,
+) {
+    val accent = LocalMishAccent.current
+    var liked by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            track.title,
+            color = Color.White,
+            fontSize = 25.sp,
+            lineHeight = 30.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).clickable { liked = !liked },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = if (liked) "Unlike" else "Like",
+                tint = if (liked) accent else Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .clickable { menuOpen = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.MoreHoriz,
+                contentDescription = "More",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Open lyrics") },
+                    onClick = {
+                        menuOpen = false
+                        onShowLyrics()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Open queue") },
+                    onClick = {
+                        menuOpen = false
+                        onShowQueue()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullBleedUpNext(vm: PlayerViewModel, onShowQueue: () -> Unit) {
+    val next = vm.upNext.firstOrNull() ?: return
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "UP NEXT:",
+            color = Color.White.copy(alpha = 0.72f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(10.dp))
+        Row(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { vm.playTrack(next) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtTile(next.artwork, Modifier.size(34.dp), corner = 6.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                        append(next.title)
+                    }
+                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.6f))) {
+                        append(" · " + next.artist)
+                    }
+                },
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            if (next.durationMs > 0) {
+                Text(
+                    formatTime(next.durationMs),
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier
+                .size(width = 28.dp, height = 34.dp)
+                .clip(CircleShape)
+                .clickable { menuOpen = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.MoreHoriz,
+                contentDescription = "Up next options",
+                tint = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.size(16.dp),
+            )
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                vm.upNext.take(6).forEach { t ->
+                    DropdownMenuItem(
+                        text = { Text("${t.title} — ${t.artist}") },
+                        onClick = {
+                            menuOpen = false
+                            vm.playTrack(t)
+                        },
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Open queue") },
+                    onClick = {
+                        menuOpen = false
+                        onShowQueue()
+                    },
+                )
+            }
+        }
     }
 }
 

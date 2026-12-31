@@ -360,6 +360,33 @@ fun ThemedBackground(
     }
 }
 
+/**
+ * In-app backdrop for the full-bleed player: a static, blurred copy of the
+ * album art fading into a dark gradient (same as iOS MishStaticArtworkBackground).
+ */
+@Composable
+fun StaticArtworkBackground(artwork: Bitmap, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        Image(
+            bitmap = artwork.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().blur(60.dp),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Black.copy(alpha = 0.42f),
+                        0.5f to Color.Black.copy(alpha = 0.50f),
+                        1f to Color.Black.copy(alpha = 0.74f),
+                    )
+                )
+            )
+        )
+    }
+}
+
 /** Simple accelerometer tilt in -1..1, used for parallax backgrounds. */
 @Composable
 fun rememberTilt(active: Boolean): Offset {
